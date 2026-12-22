@@ -132,7 +132,7 @@ private fun Root(open: (Page) -> Unit) {
     }
     if (settingPin) {
         SecretDialog("Đặt mã PIN", "Từ 4 chữ số.", min = 4, digits = true, repeat = true, onClose = { settingPin = false }) {
-            settings.setPin(it); AppLock.locked = false; hasPin = true; settingPin = false; activity.updateSecureFlag()
+            AppLock.locked = false; settings.setPin(it); hasPin = true; settingPin = false; activity.updateSecureFlag()
         }
     }
 }

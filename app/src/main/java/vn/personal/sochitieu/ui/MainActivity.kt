@@ -44,7 +44,8 @@ class MainActivity : FragmentActivity() {
             AppTheme {
                 var onboarded by remember { mutableStateOf(container.settings.onboarded) }
                 when {
-                    container.settings.hasPin && AppLock.locked -> LockScreen(this) { AppLock.locked = false }
+                    // Đọc locked trước: hasPin không phải state, nếu đứng trước thì Compose sẽ không theo dõi locked.
+                    AppLock.locked && container.settings.hasPin -> LockScreen(this) { AppLock.locked = false }
                     !onboarded -> OnboardingScreen { container.settings.onboarded = true; onboarded = true }
                     else -> MainScreen()
                 }
