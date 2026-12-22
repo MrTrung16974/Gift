@@ -1,0 +1,41 @@
+# Sổ Chi Tiêu
+
+App Android ghi thu chi từ thông báo ngân hàng, chạy hoàn toàn offline (không khai báo quyền `INTERNET`).
+
+## Build
+
+Cần JDK 17 và Android SDK 36.
+
+    export JAVA_HOME=~/Library/Java/JavaVirtualMachines/ms-17.0.16/Contents/Home
+    ./gradlew testDebugUnitTest     # unit test
+    ./gradlew assembleRelease       # app/build/outputs/apk/release/app-release.apk
+
+Bản release được ký bằng `release.jks` với mật khẩu trong `keystore.properties`. Hai file này không nằm trong git.
+Hãy cất một bản sao ở nơi an toàn: mất chúng thì không thể cập nhật đè lên app đã cài.
+
+## Android 15 trở lên che nội dung thông báo
+
+Hệ thống có thể thay nội dung thông báo ngân hàng bằng "Sensitive notification content hidden", kể cả khi không có OTP.
+App sẽ phát hiện và báo. Có hai cách xử lý:
+
+1. Chỉ mở cho app này, qua adb, rồi tắt và bật lại quyền đọc thông báo:
+
+       adb shell cmd appops set vn.personal.sochitieu RECEIVE_SENSITIVE_NOTIFICATIONS allow
+
+2. Tắt "Thông báo nâng cao" trong cài đặt Thông báo. Mọi app có quyền đọc thông báo khi đó đều đọc được OTP.
+
+## Thêm bộ đọc cho một ngân hàng
+
+1. Trong app: Cài đặt → Mẫu thông báo → Tạo bản đã che, kiểm tra kỹ rồi chia sẻ.
+2. Đặt mẫu đã che vào `app/src/test/resources/samples/`. Không commit thông báo thật.
+3. Viết một `BankParser` trả về `confident = true` và đăng ký trong `ParserRegistry`.
+
+Ngân hàng chưa có bộ đọc riêng dùng `GenericParser`; giao dịch của nó phải được xác nhận trước khi tính vào tổng.
+
+## Giả lập thông báo (chỉ bản debug)
+
+Tag bắt đầu bằng `MB`, `TECHCOMBANK` hoặc `TIMO`:
+
+    adb shell "cmd notification post -t 'MB' MB_1 'TK 03xxx: -50,000VND|SD: 900,000VND|ND: GRAB'"
+
+Trên Android 15+, chạy lệnh appops ở trên với package `vn.personal.sochitieu.debug` trước.

@@ -1,5 +1,6 @@
 package vn.personal.sochitieu.service
 
+import android.app.NotificationManager
 import android.content.Context
 import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.sync.Mutex
@@ -30,7 +31,11 @@ class AlertManager(private val context: Context, private val dao: AppDao) {
         val spent = BudgetCalculator.spent(budget, txs, range)
         val level = BudgetCalculator.level(spent, budget.limitAmount)
         val previous = dao.alertLevel(budget.id, range.start) ?: BudgetCalculator.NONE
-        if (level == previous) return
+        if (level == previous) {
+            // Cập nhật số tiền nếu thông báo còn hiện; không dựng lại cái người dùng đã gạt đi.
+            if (level != BudgetCalculator.NONE && isShowing(budget)) notify(budget, level, spent, silent = true)
+            return
+        }
 
         if (level == BudgetCalculator.NONE) {
             cancel(budget)
@@ -53,6 +58,9 @@ class AlertManager(private val context: Context, private val dao: AppDao) {
             .build()
         return Notifications.post(context, idOf(budget), notification)
     }
+
+    private fun isShowing(budget: BudgetEntity) =
+        context.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == idOf(budget) }
 
     private fun idOf(budget: BudgetEntity) = 1000 + budget.id.toInt()
 
