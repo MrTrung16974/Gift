@@ -1,0 +1,183 @@
+package vn.personal.sochitieu.service
+
+import android.content.Context
+import androidx.room.withTransaction
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import vn.personal.sochitieu.data.AppDatabase
+import vn.personal.sochitieu.data.CategoryEntity
+import vn.personal.sochitieu.data.CategoryRuleEntity
+import vn.personal.sochitieu.data.RawNotificationEntity
+import vn.personal.sochitieu.data.ReceiptStore
+import vn.personal.sochitieu.data.Settings
+import vn.personal.sochitieu.data.TransactionEntity
+import vn.personal.sochitieu.domain.Bank
+import vn.personal.sochitieu.domain.Categorizer
+import vn.personal.sochitieu.domain.Deduplicator
+import vn.personal.sochitieu.domain.Direction
+import vn.personal.sochitieu.domain.TransferMatcher
+import vn.personal.sochitieu.domain.TransferState
+import vn.personal.sochitieu.domain.TxType
+import vn.personal.sochitieu.domain.defaultType
+import vn.personal.sochitieu.domain.parser.ParserRegistry
+import vn.personal.sochitieu.work.Work
+
+/** Nơi duy nhất ghi giao dịch. Mọi thay đổi chạy tuần tự rồi tính lại cảnh báo. */
+class Ledger(
+    private val context: Context,
+    private val db: AppDatabase,
+    private val settings: Settings,
+    private val alerts: AlertManager,
+    private val receipts: ReceiptStore,
+    private val scope: CoroutineScope,
+    private val parsers: ParserRegistry = ParserRegistry(),
+) {
+    private val dao = db.dao()
+    private val mutex = Mutex()
+
+    private suspend fun <T> change(block: suspend () -> T): T {
+        val result = mutex.withLock { db.withTransaction { block() } }
+        alerts.evaluate()
+        return result
+    }
+
+    suspend fun seedCategories() = mutex.withLock {
+        db.withTransaction {
+            if (dao.categories().isEmpty()) {
+                Categorizer.DEFAULTS.forEach { d ->
+                    val id = dao.insert(CategoryEntity(name = d.name, isBill = d.isBill))
+                    d.keywords.forEach { dao.insert(CategoryRuleEntity(keyword = it, categoryId = id)) }
+                }
+            }
+        }
+    }
+
+    suspend fun ingest(raw: RawNotificationEntity) {
+        val saved = change {
+            val rawId = dao.insertRaw(raw)
+            if (rawId == -1L) return@change null
+            val parsed = parsers.parse(raw.bank, raw.title, raw.text, raw.postedAt) ?: return@change null
+            dao.markParsed(rawId)
+            val fingerprint = Deduplicator.fingerprint(raw.bank, parsed.direction, parsed.amount, parsed.content)
+            if (Deduplicator.isDuplicate(parsed, raw.postedAt, dao.byFingerprint(fingerprint))) return@change null
+
+            val pending = parsed.direction == Direction.OUT &&
+                TransferMatcher.mentionsOwnAccount(parsed.content, dao.ownAccounts())
+            insertAndMatch(
+                TransactionEntity(
+                    bank = raw.bank, direction = parsed.direction, type = parsed.direction.defaultType(),
+                    amount = parsed.amount, balance = parsed.balance,
+                    occurredAt = parsed.occurredAt, postedAt = raw.postedAt, timeFromText = parsed.timeFromText,
+                    content = parsed.content, categoryId = categoryFor(parsed.direction, parsed.content),
+                    transferState = if (pending) TransferState.PENDING else TransferState.NONE,
+                    needsReview = !parsed.confident && !settings.trustGenericParser, fingerprint = fingerprint,
+                ),
+            )
+        }
+        if (saved?.transferState == TransferState.PENDING) schedulePendingChecks()
+    }
+
+    suspend fun addManual(bank: Bank, direction: Direction, amount: Long, occurredAt: Long, content: String, categoryId: Long?) = change {
+        insertAndMatch(
+            TransactionEntity(
+                bank = bank, direction = direction, type = direction.defaultType(), amount = amount,
+                occurredAt = occurredAt, postedAt = occurredAt, content = content,
+                categoryId = categoryId ?: categoryFor(direction, content),
+                fingerprint = Deduplicator.fingerprint(bank, direction, amount, content),
+            ),
+        )
+    }
+
+    private suspend fun categoryFor(direction: Direction, content: String) =
+        if (direction == Direction.OUT) Categorizer.categorize(content, dao.rules()) else null
+
+    private suspend fun insertAndMatch(tx: TransactionEntity): TransactionEntity {
+        val saved = tx.copy(id = dao.insert(tx))
+        val opposite = if (saved.direction == Direction.IN) Direction.OUT else Direction.IN
+        val pool = dao.matchPool(saved.amount, opposite, saved.bank)
+        val result = TransferMatcher.match(saved, pool, dao.rejectedPairs().toSet())
+        if (result is TransferMatcher.Result.Match) {
+            linkPair(saved, result.other, TransferState.AUTO)
+            return dao.transaction(saved.id)!!
+        }
+        return saved
+    }
+
+    private suspend fun linkPair(a: TransactionEntity, b: TransactionEntity, state: TransferState) {
+        val (out, into) = if (a.direction == Direction.OUT) a to b else b to a
+        dao.update(
+            out.copy(
+                type = TxType.TRANSFER, transferState = state, linkedTransactionId = into.id,
+                feeAmount = (out.amount - into.amount).coerceAtLeast(0), needsReview = false,
+            ),
+            into.copy(type = TxType.TRANSFER, transferState = state, linkedTransactionId = out.id, needsReview = false),
+        )
+    }
+
+    /** @return false nếu hai giao dịch không thể là một cặp chuyển khoản. */
+    suspend fun linkManually(firstId: Long, secondId: Long): Boolean = change {
+        val a = dao.transaction(firstId) ?: return@change false
+        val b = dao.transaction(secondId) ?: return@change false
+        if (a.direction == b.direction || a.linkedTransactionId != null || b.linkedTransactionId != null) return@change false
+        dao.unreject(TransferMatcher.pairOf(a.id, b.id))
+        linkPair(a, b, TransferState.MANUAL)
+        true
+    }
+
+    suspend fun unlink(id: Long) = change {
+        val tx = dao.transaction(id) ?: return@change
+        val other = tx.linkedTransactionId?.let { dao.transaction(it) }
+        listOfNotNull(tx, other).forEach { dao.update(it.unlinked()) }
+        if (other != null) dao.reject(TransferMatcher.pairOf(tx.id, other.id))
+    }
+
+    private fun TransactionEntity.unlinked() = copy(
+        type = direction.defaultType(), transferState = TransferState.NONE, linkedTransactionId = null, feeAmount = 0,
+    )
+
+    suspend fun confirm(id: Long) = change {
+        dao.transaction(id)?.let { dao.update(it.copy(needsReview = false)) }
+        Unit
+    }
+
+    suspend fun confirmAll() = change {
+        dao.transactions().filter { it.needsReview }.forEach { dao.update(it.copy(needsReview = false)) }
+    }
+
+    suspend fun setCategory(id: Long, categoryId: Long?) = change {
+        dao.transaction(id)?.let { dao.update(it.copy(categoryId = categoryId)) }
+        Unit
+    }
+
+    suspend fun delete(id: Long) {
+        val files = change {
+            val tx = dao.transaction(id) ?: return@change emptyList()
+            tx.linkedTransactionId?.let { dao.transaction(it) }?.let { dao.update(it.unlinked()) }
+            val files = dao.receiptsOf(id).map { it.fileName }
+            dao.deleteRejectedOf(id)
+            dao.deleteTransaction(id)
+            files
+        }
+        files.forEach { receipts.file(it).delete() }
+    }
+
+    /** Quá cửa sổ khớp mà không có thông báo đối ứng: trở lại khoản chi thường. */
+    suspend fun settlePending(now: Long = System.currentTimeMillis()) = change {
+        dao.pendingTransfers().filter { now - it.postedAt > TransferMatcher.WINDOW_MS }
+            .forEach { dao.update(it.copy(transferState = TransferState.NONE)) }
+    }
+
+    private fun schedulePendingChecks() {
+        // WorkManager dự phòng cho trường hợp tiến trình bị tắt trước khi hết giờ chờ.
+        Work.schedulePendingCheck(context)
+        scope.launch {
+            delay(AlertManager.DEFER_MS + 500)
+            alerts.evaluate()
+            delay(TransferMatcher.WINDOW_MS - AlertManager.DEFER_MS)
+            settlePending()
+        }
+    }
+}

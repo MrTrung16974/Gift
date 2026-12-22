@@ -1,0 +1,154 @@
+package vn.personal.sochitieu
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import vn.personal.sochitieu.data.BudgetEntity
+import vn.personal.sochitieu.data.CategoryEntity
+import vn.personal.sochitieu.data.CategoryRuleEntity
+import vn.personal.sochitieu.data.OwnAccountEntity
+import vn.personal.sochitieu.domain.Bank
+import vn.personal.sochitieu.domain.BudgetCalculator
+import vn.personal.sochitieu.domain.BudgetPeriod
+import vn.personal.sochitieu.domain.Categorizer
+import vn.personal.sochitieu.domain.Csv
+import vn.personal.sochitieu.domain.Deduplicator
+import vn.personal.sochitieu.domain.Direction
+import vn.personal.sochitieu.domain.ReportBuilder
+import vn.personal.sochitieu.domain.SampleMasker
+import vn.personal.sochitieu.domain.TransferMatcher
+import vn.personal.sochitieu.domain.TransferMatcher.Result
+import vn.personal.sochitieu.domain.TxType
+import vn.personal.sochitieu.domain.parser.ParsedTransaction
+import vn.personal.sochitieu.work.Work
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZonedDateTime
+
+class DomainTest {
+    private val t0 = at("2026-12-22T10:00:59")
+
+    // Chống trùng
+    private fun parsed(balance: Long? = null, time: Long = t0, fromText: Boolean = false) =
+        ParsedTransaction(Direction.OUT, 500_000, balance, time, fromText, "ck", true)
+
+    @Test fun repostAcrossMinuteBoundaryIsDuplicate() =
+        assertTrue(Deduplicator.isDuplicate(parsed(time = t0 + 2_000), t0 + 2_000, listOf(tx(1, time = t0))))
+
+    @Test fun differentBalanceIsARealSecondTransaction() =
+        assertFalse(Deduplicator.isDuplicate(parsed(balance = 100), t0 + 1_000, listOf(tx(1, time = t0, balance = 600_100))))
+
+    @Test fun withoutBalanceOrTimeTheWindowIsTwoMinutes() {
+        assertTrue(Deduplicator.isDuplicate(parsed(), t0 + 120_000, listOf(tx(1, time = t0))))
+        assertFalse(Deduplicator.isDuplicate(parsed(), t0 + 120_001, listOf(tx(1, time = t0))))
+    }
+
+    @Test fun sameTextTimeIsDuplicateEvenWhenRepostedLater() =
+        assertTrue(Deduplicator.isDuplicate(parsed(5, t0, true), t0 + 3_600_000, listOf(tx(1, time = t0, balance = 5, timeFromText = true))))
+
+    // Chuyển khoản nội bộ
+    private val out = tx(1, Bank.MB, Direction.OUT, time = t0)
+    private fun incoming(id: Long, delta: Long, bank: Bank = Bank.TIMO) = tx(id, bank, Direction.IN, time = t0 + delta)
+
+    @Test fun matchesInBothArrivalOrders() {
+        val into = incoming(2, 30_000)
+        assertEquals(Result.Match(out), TransferMatcher.match(into, listOf(out), emptySet()))
+        assertEquals(Result.Match(into), TransferMatcher.match(out, listOf(into), emptySet()))
+    }
+
+    @Test fun windowIsFiveMinutes() {
+        assertTrue(TransferMatcher.match(incoming(2, 299_000), listOf(out), emptySet()) is Result.Match)
+        assertEquals(Result.None, TransferMatcher.match(incoming(2, 301_000), listOf(out), emptySet()))
+    }
+
+    @Test fun severalCandidatesAreNotAutoMatched() =
+        assertTrue(TransferMatcher.match(out, listOf(incoming(2, 1_000), incoming(3, 2_000, Bank.TECHCOMBANK)), emptySet()) is Result.Ambiguous)
+
+    @Test fun splitPairSameBankAndLinkedAreNotMatched() {
+        val into = incoming(2, 1_000)
+        assertEquals(Result.None, TransferMatcher.match(into, listOf(out), setOf(TransferMatcher.pairOf(2, 1))))
+        assertEquals(Result.None, TransferMatcher.match(into.copy(bank = Bank.MB), listOf(out), emptySet()))
+        assertEquals(Result.None, TransferMatcher.match(into, listOf(out.copy(linkedTransactionId = 9)), emptySet()))
+    }
+
+    @Test fun ownAccountMatchesWholeWordsWithoutAccents() {
+        val own = listOf(OwnAccountEntity(1, "Nguyễn Văn A"), OwnAccountEntity(2, "0123456789"))
+        assertTrue(TransferMatcher.mentionsOwnAccount("NGUYEN VAN A chuyen tien", own))
+        assertTrue(TransferMatcher.mentionsOwnAccount("CT den 0123456789 Timo", own))
+        assertFalse(TransferMatcher.mentionsOwnAccount("NGUYEN VAN AN chuyen tien", own))
+    }
+
+    // Hạn mức
+    @Test fun onlyExpensesAndFeesCount() {
+        val b = BudgetEntity(1, BudgetPeriod.DAY, null, 1_000_000)
+        val txs = listOf(
+            tx(1, amount = 300_000), tx(2, amount = 500_000, type = TxType.TRANSFER, fee = 3_300),
+            tx(3, direction = Direction.IN, amount = 900_000), tx(4, amount = 70_000, review = true),
+        )
+        assertEquals(303_300L, BudgetCalculator.spent(b, txs, BudgetCalculator.range(BudgetPeriod.DAY, t0, ZONE)))
+    }
+
+    @Test fun categoryBudgetIgnoresOtherCategories() {
+        val b = BudgetEntity(1, BudgetPeriod.DAY, 7, 1_000_000)
+        val txs = listOf(tx(1, amount = 10, categoryId = 7), tx(2, amount = 20, categoryId = 8), tx(3, amount = 40))
+        assertEquals(10L, BudgetCalculator.spent(b, txs, BudgetCalculator.range(BudgetPeriod.DAY, t0, ZONE)))
+    }
+
+    @Test fun periodBoundaries() {
+        val day = BudgetCalculator.range(BudgetPeriod.DAY, t0, ZONE)
+        assertTrue(at("2026-12-22T00:00:00") in day)
+        assertFalse(at("2026-12-23T00:00:00") in day)
+        val week = BudgetCalculator.range(BudgetPeriod.WEEK, at("2026-12-27T23:59:59"), ZONE) // Chủ nhật
+        assertEquals(at("2026-12-21T00:00:00") to at("2026-12-28T00:00:00"), week.start to week.end)
+        val month = BudgetCalculator.range(BudgetPeriod.MONTH, t0, ZONE)
+        assertEquals(at("2026-12-01T00:00:00") to at("2027-01-01T00:00:00"), month.start to month.end)
+    }
+
+    @Test fun levels() =
+        assertEquals(listOf(0, 1, 1, 2), listOf(79L, 80L, 99L, 100L).map { BudgetCalculator.level(it, 100) })
+
+    // Gắn nhãn
+    @Test fun longerKeywordWinsAndPartialWordsDoNotMatch() {
+        val rules = listOf(CategoryRuleEntity(1, "GRAB", 1), CategoryRuleEntity(2, "GRABFOOD", 2), CategoryRuleEntity(3, "BE", 3))
+        assertEquals(2L, Categorizer.categorize("thanh toan GrabFood", rules))
+        assertEquals(1L, Categorizer.categorize("grab*A-123", rules))
+        assertNull(Categorizer.categorize("BEN THANH", rules))
+    }
+
+    // Báo cáo
+    @Test fun dailyReportSeparatesTransfers() {
+        val txs = listOf(
+            tx(1, amount = 503_300, type = TxType.TRANSFER, fee = 3_300, linked = 2),
+            tx(2, Bank.TIMO, Direction.IN, type = TxType.TRANSFER, linked = 1),
+            tx(3, amount = 200_000, categoryId = 4), tx(4, direction = Direction.IN, amount = 1_000_000),
+        )
+        val r = ReportBuilder.daily(LocalDate.of(2026, 12, 22), txs, listOf(CategoryEntity(4, "Hóa đơn", true)), ZONE)
+        assertEquals(1_000_000L to 203_300L, r.income to r.expense)
+        assertEquals(listOf(3L), r.bills.map { it.id })
+        assertEquals(500_000L to 3_300L, r.transfers.single().amount to r.transfers.single().fee)
+    }
+
+    @Test fun nextReportRun() {
+        val nine = LocalTime.of(21, 0)
+        fun next(s: String) = Work.nextRun(ZonedDateTime.of(java.time.LocalDateTime.parse(s), ZONE), nine).toLocalDateTime().toString()
+        assertEquals("2026-12-22T21:00", next("2026-12-22T20:59:59"))
+        assertEquals("2026-12-23T21:00", next("2026-12-22T21:00:00"))
+    }
+
+    // CSV và che mẫu
+    @Test fun csvEscapesFormulasAndQuotes() {
+        assertEquals("'=SUM(A1)", Csv.cell("=SUM(A1)"))
+        assertEquals("\"a,\"\"b\"\"\"", Csv.cell("a,\"b\""))
+        assertTrue(Csv.export(listOf(tx(1)), emptyList(), ZONE).startsWith("\uFEFFMã,"))
+    }
+
+    @Test fun maskHidesPersonalDataButKeepsShape() {
+        val source = "TK 0123456789|GD: -50,000VND 22/12/26 10:00|SD: 1,234,567VND|ND: Trần Văn Bình CT cho NGUYEN VAN C FT26356987654"
+        val masked = SampleMasker(listOf("0123456789", "Tran Van Binh")).mask(source)
+        listOf("0123456789", "50,000", "1,234,567", "Trần Văn Bình", "NGUYEN VAN C", "26356987654").forEach { assertFalse(it, it in masked) }
+        assertTrue("22/12/26 10:00" in masked)
+        assertTrue(Regex("""GD: -\d\d,\d{3}VND""").containsMatchIn(masked))
+    }
+}

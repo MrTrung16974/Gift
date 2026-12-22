@@ -1,0 +1,103 @@
+package vn.personal.sochitieu.data
+
+import android.content.Context
+import android.net.Uri
+import androidx.room.withTransaction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import vn.personal.sochitieu.domain.BackupCrypto
+import vn.personal.sochitieu.domain.BackupException
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
+@Serializable
+data class BackupData(
+    val version: Int = VERSION,
+    val transactions: List<TransactionEntity>,
+    val rejectedPairs: List<RejectedPairEntity>,
+    val ownAccounts: List<OwnAccountEntity>,
+    val categories: List<CategoryEntity>,
+    val rules: List<CategoryRuleEntity>,
+    val budgets: List<BudgetEntity>,
+    val receipts: List<ReceiptEntity>,
+    val sources: List<BankSourceEntity>,
+) {
+    companion object { const val VERSION = 1 }
+}
+
+class Backup(private val context: Context, private val db: AppDatabase, private val receipts: ReceiptStore) {
+    private val json = Json { encodeDefaults = true }
+    private val dao get() = db.dao()
+
+    suspend fun export(target: Uri, password: CharArray) = withContext(Dispatchers.IO) {
+        withTemp { zip ->
+            val data = db.withTransaction {
+                BackupData(
+                    transactions = dao.transactions(), rejectedPairs = dao.rejectedPairs(), ownAccounts = dao.ownAccounts(),
+                    categories = dao.categories(), rules = dao.rules(), budgets = dao.budgets(),
+                    receipts = dao.receipts(), sources = dao.sources(),
+                )
+            }
+            ZipOutputStream(zip.outputStream()).use { out ->
+                out.putNextEntry(ZipEntry(DATA))
+                out.write(json.encodeToString(BackupData.serializer(), data).toByteArray())
+                data.receipts.map { receipts.file(it.fileName) }.filter { it.exists() }.distinct().forEach { f ->
+                    out.putNextEntry(ZipEntry("$IMAGES${f.name}"))
+                    f.inputStream().use { it.copyTo(out) }
+                }
+            }
+            val stream = context.contentResolver.openOutputStream(target, "wt") ?: throw BackupException("Không ghi được file.")
+            stream.use { out -> zip.inputStream().use { BackupCrypto.encrypt(it, out, password) } }
+        }
+    }
+
+    /** Thay toàn bộ dữ liệu hiện tại. Mọi kiểm tra chạy xong trước khi ghi vào database. */
+    suspend fun restore(source: Uri, password: CharArray) = withContext(Dispatchers.IO) {
+        withTemp { file ->
+            val input = context.contentResolver.openInputStream(source) ?: throw BackupException("Không đọc được file.")
+            input.use { i -> file.outputStream().use { BackupCrypto.decrypt(i, it, password) } }
+            ZipFile(file).use { zip ->
+                val entry = zip.getEntry(DATA) ?: throw BackupException("File sao lưu không có dữ liệu.")
+                val data = try {
+                    json.decodeFromString(BackupData.serializer(), zip.getInputStream(entry).use { it.readBytes().decodeToString() })
+                } catch (e: SerializationException) {
+                    throw BackupException("Không đọc được dữ liệu; file có thể đến từ phiên bản mới hơn.", e)
+                }
+                if (data.version > BackupData.VERSION) throw BackupException("File đến từ phiên bản mới hơn của ứng dụng.")
+
+                // Tên ảnh là UUID nên ghi trước không đè ảnh đang có.
+                zip.entries().asSequence()
+                    .filter { it.name.startsWith(IMAGES) && ReceiptStore.NAME.matches(it.name.removePrefix(IMAGES)) }
+                    .forEach { e ->
+                        zip.getInputStream(e).use { i ->
+                            receipts.file(e.name.removePrefix(IMAGES)).outputStream().use { i.copyTo(it) }
+                        }
+                    }
+                db.withTransaction { replaceAll(data) }
+                val keep = data.receipts.map { it.fileName }.toSet()
+                receipts.dir.listFiles()?.filter { it.name !in keep }?.forEach { it.delete() }
+            }
+        }
+    }
+
+    private suspend fun replaceAll(d: BackupData) {
+        // Xóa bảng cha sẽ kéo theo receipts và category_rules.
+        dao.clearTransactions(); dao.clearRejected(); dao.clearOwnAccounts(); dao.clearBudgets()
+        dao.clearCategories(); dao.clearAlertState(); dao.clearSources()
+        dao.insertCategories(d.categories); dao.insertRules(d.rules); dao.insertBudgets(d.budgets)
+        dao.insertTransactions(d.transactions); dao.insertReceipts(d.receipts); dao.insertRejected(d.rejectedPairs)
+        dao.insertOwnAccounts(d.ownAccounts); dao.insertSources(d.sources)
+    }
+
+    private inline fun <T> withTemp(block: (File) -> T): T {
+        val file = File.createTempFile("backup", null, context.cacheDir)
+        try { return block(file) } finally { file.delete() }
+    }
+
+    private companion object { const val DATA = "data.json"; const val IMAGES = "receipts/" }
+}

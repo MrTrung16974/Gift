@@ -1,0 +1,116 @@
+package vn.personal.sochitieu.data
+
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
+import vn.personal.sochitieu.domain.Bank
+import vn.personal.sochitieu.domain.BudgetPeriod
+import vn.personal.sochitieu.domain.Direction
+import vn.personal.sochitieu.domain.TransferState
+import vn.personal.sochitieu.domain.TxType
+
+@Serializable
+@Entity(tableName = "transactions", indices = [Index("occurredAt"), Index("postedAt"), Index("fingerprint")])
+data class TransactionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val bank: Bank,
+    val direction: Direction,
+    val type: TxType,
+    val amount: Long,
+    /** Phí lộ ra khi gộp chuyển khoản lệch số tiền; chỉ có ở chiều OUT và được tính là chi. */
+    val feeAmount: Long = 0,
+    val balance: Long? = null,
+    val occurredAt: Long,
+    /** Lúc thông báo được đăng (hoặc lúc nhập tay). */
+    val postedAt: Long,
+    val timeFromText: Boolean = false,
+    val content: String,
+    val categoryId: Long? = null,
+    val transferState: TransferState = TransferState.NONE,
+    val linkedTransactionId: Long? = null,
+    /** Đọc bằng bộ đọc chung, chưa được xác nhận: không tính vào tổng. */
+    val needsReview: Boolean = false,
+    val fingerprint: String = "",
+)
+
+@Entity(tableName = "raw_notifications", indices = [Index("postedAt"), Index("dedupKey", unique = true)])
+data class RawNotificationEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val packageName: String,
+    val bank: Bank,
+    val title: String,
+    val text: String,
+    val postedAt: Long,
+    val dedupKey: String,
+    val parsed: Boolean = false,
+)
+
+/** Cặp người dùng đã tách; không được tự ghép lại. Luôn lưu firstId < secondId. */
+@Serializable
+@Entity(tableName = "rejected_pairs", primaryKeys = ["firstId", "secondId"])
+data class RejectedPairEntity(val firstId: Long, val secondId: Long)
+
+@Serializable
+@Entity(tableName = "own_accounts")
+data class OwnAccountEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    /** Số tài khoản hoặc tên chủ tài khoản. */
+    val value: String,
+)
+
+@Serializable
+@Entity(tableName = "categories")
+data class CategoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    /** Khoản thuộc nhóm này được liệt kê ở mục hóa đơn của báo cáo. */
+    val isBill: Boolean = false,
+)
+
+@Serializable
+@Entity(
+    tableName = "category_rules",
+    foreignKeys = [ForeignKey(CategoryEntity::class, ["id"], ["categoryId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("categoryId")],
+)
+data class CategoryRuleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val keyword: String,
+    val categoryId: Long,
+)
+
+@Serializable
+@Entity(
+    tableName = "budgets",
+    foreignKeys = [ForeignKey(CategoryEntity::class, ["id"], ["categoryId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("categoryId")],
+)
+data class BudgetEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val period: BudgetPeriod,
+    /** null = tổng chi tiêu. */
+    val categoryId: Long? = null,
+    val limitAmount: Long,
+)
+
+/** Mức cảnh báo đã bắn cho từng hạn mức trong từng kỳ. */
+@Entity(tableName = "alert_state", primaryKeys = ["budgetId", "periodStart"])
+data class AlertStateEntity(val budgetId: Long, val periodStart: Long, val level: Int)
+
+@Serializable
+@Entity(
+    tableName = "receipts",
+    foreignKeys = [ForeignKey(TransactionEntity::class, ["id"], ["transactionId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("transactionId")],
+)
+data class ReceiptEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val transactionId: Long,
+    val fileName: String,
+)
+
+@Serializable
+@Entity(tableName = "bank_sources")
+data class BankSourceEntity(@PrimaryKey val packageName: String, val bank: Bank, val appLabel: String)

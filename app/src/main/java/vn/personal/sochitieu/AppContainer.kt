@@ -1,0 +1,43 @@
+package vn.personal.sochitieu
+
+import android.app.Application
+import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import vn.personal.sochitieu.data.AppDatabase
+import vn.personal.sochitieu.data.Backup
+import vn.personal.sochitieu.data.ReceiptStore
+import vn.personal.sochitieu.data.Settings
+import vn.personal.sochitieu.service.AlertManager
+import vn.personal.sochitieu.service.Ledger
+import vn.personal.sochitieu.service.Notifications
+import vn.personal.sochitieu.work.Work
+import kotlinx.coroutines.launch
+
+class AppContainer(context: Context) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val settings = Settings(context)
+    val db by lazy { AppDatabase.open(context) }
+    val dao by lazy { db.dao() }
+    val receipts by lazy { ReceiptStore(context) }
+    val alerts by lazy { AlertManager(context, dao) }
+    val ledger by lazy { Ledger(context, db, settings, alerts, receipts, scope) }
+    val backup by lazy { Backup(context, db, receipts) }
+}
+
+class App : Application() {
+    val container by lazy { AppContainer(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        Notifications.createChannels(this)
+        Work.ensureScheduled(this, container.settings)
+        container.scope.launch {
+            container.ledger.seedCategories()
+            container.ledger.settlePending()
+        }
+    }
+}
+
+val Context.container: AppContainer get() = (applicationContext as App).container

@@ -1,0 +1,64 @@
+package vn.personal.sochitieu.domain
+
+import vn.personal.sochitieu.data.CategoryEntity
+import vn.personal.sochitieu.data.TransactionEntity
+import java.time.LocalDate
+import java.time.ZoneId
+
+data class TransferPair(val out: TransactionEntity?, val into: TransactionEntity?) {
+    val amount get() = into?.amount ?: out?.amount ?: 0
+    val fee get() = out?.feeAmount ?: 0
+}
+
+data class DailyReport(
+    val date: LocalDate,
+    val income: Long,
+    val expense: Long,
+    val bills: List<TransactionEntity>,
+    val transfers: List<TransferPair>,
+    val needsReview: Int,
+)
+
+data class DayTotal(val date: LocalDate, val income: Long, val expense: Long)
+
+object ReportBuilder {
+    fun incomeOf(tx: TransactionEntity) = if (tx.type == TxType.INCOME && !tx.needsReview) tx.amount else 0
+
+    fun daily(date: LocalDate, all: List<TransactionEntity>, categories: List<CategoryEntity>, zone: ZoneId): DailyReport {
+        val range = dayRange(date, zone)
+        val txs = all.filter { it.occurredAt in range }
+        val billIds = categories.filter { it.isBill }.map { it.id }.toSet()
+        val byId = all.associateBy { it.id }
+        // Một cặp có thể vắt qua nửa đêm, nên tìm vế còn lại trong toàn bộ danh sách.
+        val transfers = txs.filter { it.type == TxType.TRANSFER }
+            .distinctBy { TransferMatcher.pairOf(it.id, it.linkedTransactionId ?: it.id) }
+            .map { tx ->
+                val legs = listOfNotNull(tx, tx.linkedTransactionId?.let(byId::get))
+                TransferPair(legs.find { it.direction == Direction.OUT }, legs.find { it.direction == Direction.IN })
+            }
+        return DailyReport(
+            date = date,
+            income = txs.sumOf(::incomeOf),
+            expense = txs.sumOf(BudgetCalculator::spentOf),
+            bills = txs.filter { it.type == TxType.EXPENSE && !it.needsReview && it.categoryId in billIds },
+            transfers = transfers,
+            needsReview = txs.count { it.needsReview },
+        )
+    }
+
+    fun dayTotals(from: LocalDate, days: Int, all: List<TransactionEntity>, zone: ZoneId): List<DayTotal> {
+        val byDate = all.groupBy { it.occurredAt.toLocalDate(zone) }
+        return (0 until days).map { i ->
+            val d = from.plusDays(i.toLong())
+            val txs = byDate[d].orEmpty()
+            DayTotal(d, txs.sumOf(::incomeOf), txs.sumOf(BudgetCalculator::spentOf))
+        }
+    }
+
+    /** Chi theo danh mục, lớn nhất trước. Khóa null = chưa phân loại. */
+    fun byCategory(txs: List<TransactionEntity>): List<Pair<Long?, Long>> =
+        txs.groupBy { it.categoryId }
+            .map { (id, list) -> id to list.sumOf(BudgetCalculator::spentOf) }
+            .filter { it.second > 0 }
+            .sortedByDescending { it.second }
+}

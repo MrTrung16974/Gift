@@ -1,0 +1,98 @@
+package vn.personal.sochitieu.data
+
+import androidx.room.Dao
+import androidx.room.Delete
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+import vn.personal.sochitieu.domain.Bank
+import vn.personal.sochitieu.domain.Direction
+
+@Dao
+interface AppDao {
+    // Giao dịch
+    @Insert suspend fun insert(tx: TransactionEntity): Long
+    @Update suspend fun update(vararg tx: TransactionEntity)
+    @Query("DELETE FROM transactions WHERE id = :id") suspend fun deleteTransaction(id: Long)
+    @Query("SELECT * FROM transactions WHERE id = :id") suspend fun transaction(id: Long): TransactionEntity?
+    @Query("SELECT * FROM transactions ORDER BY occurredAt DESC, id DESC") fun observeTransactions(): Flow<List<TransactionEntity>>
+    @Query("SELECT * FROM transactions ORDER BY id") suspend fun transactions(): List<TransactionEntity>
+    @Query("SELECT * FROM transactions WHERE occurredAt >= :from AND occurredAt < :until")
+    suspend fun transactionsBetween(from: Long, until: Long): List<TransactionEntity>
+    @Query("SELECT * FROM transactions WHERE fingerprint = :fingerprint") suspend fun byFingerprint(fingerprint: String): List<TransactionEntity>
+    @Query("""SELECT * FROM transactions WHERE linkedTransactionId IS NULL AND amount = :amount
+        AND direction = :direction AND bank != :notBank""")
+    suspend fun matchPool(amount: Long, direction: Direction, notBank: Bank): List<TransactionEntity>
+    @Query("SELECT * FROM transactions WHERE transferState = 'PENDING'") suspend fun pendingTransfers(): List<TransactionEntity>
+
+    // Thông báo thô
+    /** @return -1 nếu thông báo này đã được lưu. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertRaw(raw: RawNotificationEntity): Long
+    @Query("UPDATE raw_notifications SET parsed = 1 WHERE id = :id") suspend fun markParsed(id: Long)
+    @Query("SELECT * FROM raw_notifications ORDER BY postedAt DESC") fun observeRaw(): Flow<List<RawNotificationEntity>>
+    @Query("DELETE FROM raw_notifications WHERE postedAt < :before") suspend fun deleteRawBefore(before: Long)
+
+    // Chuyển khoản nội bộ
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun reject(pair: RejectedPairEntity)
+    @Delete suspend fun unreject(pair: RejectedPairEntity)
+    @Query("DELETE FROM rejected_pairs WHERE firstId = :id OR secondId = :id") suspend fun deleteRejectedOf(id: Long)
+    @Query("SELECT * FROM rejected_pairs") suspend fun rejectedPairs(): List<RejectedPairEntity>
+    @Query("SELECT * FROM rejected_pairs") fun observeRejected(): Flow<List<RejectedPairEntity>>
+    @Insert suspend fun insert(account: OwnAccountEntity)
+    @Delete suspend fun delete(account: OwnAccountEntity)
+    @Query("SELECT * FROM own_accounts ORDER BY id") fun observeOwnAccounts(): Flow<List<OwnAccountEntity>>
+    @Query("SELECT * FROM own_accounts") suspend fun ownAccounts(): List<OwnAccountEntity>
+
+    // Danh mục
+    @Insert suspend fun insert(category: CategoryEntity): Long
+    @Query("SELECT * FROM categories ORDER BY id") fun observeCategories(): Flow<List<CategoryEntity>>
+    @Query("SELECT * FROM categories") suspend fun categories(): List<CategoryEntity>
+    @Insert suspend fun insert(rule: CategoryRuleEntity)
+    @Delete suspend fun delete(rule: CategoryRuleEntity)
+    @Query("SELECT * FROM category_rules ORDER BY categoryId, keyword") fun observeRules(): Flow<List<CategoryRuleEntity>>
+    @Query("SELECT * FROM category_rules") suspend fun rules(): List<CategoryRuleEntity>
+
+    // Hạn mức
+    @Upsert suspend fun upsert(budget: BudgetEntity)
+    @Delete suspend fun delete(budget: BudgetEntity)
+    @Query("SELECT * FROM budgets ORDER BY period, id") fun observeBudgets(): Flow<List<BudgetEntity>>
+    @Query("SELECT * FROM budgets") suspend fun budgets(): List<BudgetEntity>
+    @Query("SELECT level FROM alert_state WHERE budgetId = :budgetId AND periodStart = :periodStart")
+    suspend fun alertLevel(budgetId: Long, periodStart: Long): Int?
+    @Upsert suspend fun upsert(state: AlertStateEntity)
+    @Query("DELETE FROM alert_state WHERE budgetId = :budgetId") suspend fun deleteAlertState(budgetId: Long)
+
+    // Hóa đơn
+    @Insert suspend fun insert(receipt: ReceiptEntity)
+    @Delete suspend fun delete(receipt: ReceiptEntity)
+    @Query("SELECT * FROM receipts") fun observeReceipts(): Flow<List<ReceiptEntity>>
+    @Query("SELECT * FROM receipts") suspend fun receipts(): List<ReceiptEntity>
+    @Query("SELECT * FROM receipts WHERE transactionId = :txId") suspend fun receiptsOf(txId: Long): List<ReceiptEntity>
+
+    // Nguồn thông báo
+    @Upsert suspend fun upsert(source: BankSourceEntity)
+    @Query("DELETE FROM bank_sources WHERE packageName = :packageName") suspend fun deleteSource(packageName: String)
+    @Query("SELECT * FROM bank_sources") fun observeSources(): Flow<List<BankSourceEntity>>
+    @Query("SELECT * FROM bank_sources") suspend fun sources(): List<BankSourceEntity>
+    @Query("SELECT * FROM bank_sources WHERE packageName = :packageName") suspend fun source(packageName: String): BankSourceEntity?
+
+    // Khôi phục
+    @Insert suspend fun insertTransactions(items: List<TransactionEntity>)
+    @Insert suspend fun insertRejected(items: List<RejectedPairEntity>)
+    @Insert suspend fun insertOwnAccounts(items: List<OwnAccountEntity>)
+    @Insert suspend fun insertCategories(items: List<CategoryEntity>)
+    @Insert suspend fun insertRules(items: List<CategoryRuleEntity>)
+    @Insert suspend fun insertBudgets(items: List<BudgetEntity>)
+    @Insert suspend fun insertReceipts(items: List<ReceiptEntity>)
+    @Insert suspend fun insertSources(items: List<BankSourceEntity>)
+    @Query("DELETE FROM transactions") suspend fun clearTransactions()
+    @Query("DELETE FROM rejected_pairs") suspend fun clearRejected()
+    @Query("DELETE FROM own_accounts") suspend fun clearOwnAccounts()
+    @Query("DELETE FROM categories") suspend fun clearCategories()
+    @Query("DELETE FROM alert_state") suspend fun clearAlertState()
+    @Query("DELETE FROM bank_sources") suspend fun clearSources()
+    @Query("DELETE FROM budgets") suspend fun clearBudgets()
+}

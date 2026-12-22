@@ -1,0 +1,28 @@
+package vn.personal.sochitieu.data
+
+import android.content.Context
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
+
+@Database(
+    entities = [
+        TransactionEntity::class, RawNotificationEntity::class, RejectedPairEntity::class, OwnAccountEntity::class,
+        CategoryEntity::class, CategoryRuleEntity::class, BudgetEntity::class, AlertStateEntity::class,
+        ReceiptEntity::class, BankSourceEntity::class,
+    ],
+    version = 1,
+)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun dao(): AppDao
+
+    companion object {
+        fun open(context: Context): AppDatabase {
+            System.loadLibrary("sqlcipher")
+            return Room.databaseBuilder(context, AppDatabase::class.java, "sochitieu.db")
+                .openHelperFactory(SupportOpenHelperFactory(DatabaseKey.get(context)))
+                .build()
+        }
+    }
+}

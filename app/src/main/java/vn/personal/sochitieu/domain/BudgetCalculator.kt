@@ -1,0 +1,58 @@
+package vn.personal.sochitieu.domain
+
+import vn.personal.sochitieu.data.BudgetEntity
+import vn.personal.sochitieu.data.TransactionEntity
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.TemporalAdjusters
+
+/** Khoảng thời gian [start, end). */
+data class TimeRange(val start: Long, val end: Long) {
+    operator fun contains(t: Long) = t in start until end
+}
+
+fun dayRange(date: LocalDate, zone: ZoneId): TimeRange = rangeOf(date, date.plusDays(1), zone)
+
+private fun rangeOf(from: LocalDate, until: LocalDate, zone: ZoneId) = TimeRange(
+    from.atStartOfDay(zone).toInstant().toEpochMilli(),
+    until.atStartOfDay(zone).toInstant().toEpochMilli(),
+)
+
+fun Long.toLocalDate(zone: ZoneId): LocalDate = Instant.ofEpochMilli(this).atZone(zone).toLocalDate()
+
+object BudgetCalculator {
+    const val NONE = 0
+    const val WARNING = 1
+    const val EXCEEDED = 2
+
+    fun range(period: BudgetPeriod, now: Long, zone: ZoneId): TimeRange {
+        val today = now.toLocalDate(zone)
+        return when (period) {
+            BudgetPeriod.DAY -> dayRange(today, zone)
+            BudgetPeriod.WEEK -> today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                .let { rangeOf(it, it.plusWeeks(1), zone) }
+            BudgetPeriod.MONTH -> today.withDayOfMonth(1).let { rangeOf(it, it.plusMonths(1), zone) }
+        }
+    }
+
+    /** Số tiền được tính là chi của một giao dịch: EXPENSE tính cả, TRANSFER chỉ tính phí. */
+    fun spentOf(tx: TransactionEntity): Long = when {
+        tx.needsReview -> 0
+        tx.type == TxType.EXPENSE -> tx.amount
+        tx.type == TxType.TRANSFER -> tx.feeAmount
+        else -> 0
+    }
+
+    fun spent(budget: BudgetEntity, txs: List<TransactionEntity>, range: TimeRange): Long =
+        txs.filter { it.occurredAt in range && (budget.categoryId == null || it.categoryId == budget.categoryId) }
+            .sumOf(::spentOf)
+
+    fun level(spent: Long, limit: Long): Int = when {
+        limit <= 0 -> NONE
+        spent >= limit -> EXCEEDED
+        spent * 100 >= limit * 80 -> WARNING
+        else -> NONE
+    }
+}
