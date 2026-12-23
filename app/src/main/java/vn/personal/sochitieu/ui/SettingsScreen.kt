@@ -423,6 +423,7 @@ private fun Root(open: (Page) -> Unit) {
             AppLock.locked = false
             settings.setPin(it)
             hasPin = true
+            biometric = settings.biometricEnabled
             settingPin = false
             activity?.updateSecureFlag()
             context.toast("Đã bật khóa ứng dụng.")

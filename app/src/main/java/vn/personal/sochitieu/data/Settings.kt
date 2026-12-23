@@ -126,8 +126,9 @@ class Settings(context: Context) {
         redactedState.value = at
     }
 
+    /** Mặc định bật: đã đặt PIN và máy có vân tay thì hỏi vân tay ngay khi mở app. */
     var biometricEnabled: Boolean
-        get() = prefs.getBoolean("biometric", false)
+        get() = prefs.getBoolean("biometric", true)
         set(v) = prefs.edit { putBoolean("biometric", v) }
 
     val hasPin get() = prefs.contains("pin_hash")

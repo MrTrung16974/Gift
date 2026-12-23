@@ -2,6 +2,7 @@ package vn.personal.sochitieu.ui
 
 import android.os.Build
 import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.animateColorAsState
@@ -35,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -58,6 +60,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -65,16 +70,23 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-fun canUseBiometric(activity: FragmentActivity) = Build.VERSION.SDK_INT >= 28 &&
-    BiometricManager.from(activity).canAuthenticate(BIOMETRIC_WEAK) == BiometricManager.BIOMETRIC_SUCCESS
+/** Ưu tiên loại mạnh (vân tay); khuôn mặt trên nhiều máy chỉ là loại yếu, chỉ dùng khi không có vân tay. */
+private fun biometricType(activity: FragmentActivity): Int? = if (Build.VERSION.SDK_INT < 28) null else {
+    listOf(BIOMETRIC_STRONG, BIOMETRIC_WEAK).firstOrNull {
+        BiometricManager.from(activity).canAuthenticate(it) == BiometricManager.BIOMETRIC_SUCCESS
+    }
+}
+
+fun canUseBiometric(activity: FragmentActivity) = biometricType(activity) != null
 
 fun askBiometric(activity: FragmentActivity, onSuccess: () -> Unit) {
+    val type = biometricType(activity) ?: return
     val callback = object : BiometricPrompt.AuthenticationCallback() {
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onSuccess()
     }
     BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), callback).authenticate(
         BiometricPrompt.PromptInfo.Builder().setTitle("Mở khóa Sổ Chi Tiêu").setNegativeButtonText("Dùng mã PIN")
-            .setAllowedAuthenticators(BIOMETRIC_WEAK).build(),
+            .setAllowedAuthenticators(type).build(),
     )
 }
 
@@ -95,8 +107,22 @@ fun LockScreen(activity: FragmentActivity, onUnlock: () -> Unit) {
     val knownLength = settings.pinLength.takeIf { it >= 4 }
     val biometric = settings.biometricEnabled && canUseBiometric(activity)
 
-    LaunchedEffect(Unit) {
-        if (biometric) askBiometric(activity, onUnlock)
+    // Gọi trước khi activity resume thì hệ thống bỏ qua. Mỗi lần vào app chỉ tự hỏi một lần, để chọn "Dùng mã PIN" không bị hỏi lại.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        var asked = false
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> if (!asked && AppLock.locked && settings.biometricEnabled) {
+                    asked = true
+                    askBiometric(activity, onUnlock)
+                }
+                Lifecycle.Event.ON_STOP -> asked = false
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(waitMs) {
