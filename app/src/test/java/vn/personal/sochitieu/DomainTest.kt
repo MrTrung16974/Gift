@@ -141,6 +141,13 @@ class DomainTest {
         assertEquals("2026-12-23T21:00", next("2026-12-22T21:00:00"))
     }
 
+    @Test fun morningReportCoversThePreviousDay() {
+        val run = java.time.LocalDate.of(2027, 1, 1)
+        assertEquals("2026-12-31", Work.reportDate(run, 9).toString())
+        assertEquals("2027-01-01", Work.reportDate(run, 12).toString())
+        assertEquals("2027-01-01", Work.reportDate(run, 21).toString())
+    }
+
     // CSV và che mẫu
     @Test fun csvEscapesFormulasAndQuotes() {
         assertEquals("'=SUM(A1)", Csv.cell("=SUM(A1)"))

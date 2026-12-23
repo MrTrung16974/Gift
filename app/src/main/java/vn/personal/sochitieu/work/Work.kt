@@ -55,6 +55,9 @@ object Work {
         return if (today.isAfter(now)) today else now.toLocalDate().plusDays(1).atTime(at).atZone(now.zone)
     }
 
+    /** Báo cáo buổi sáng tổng kết ngày hôm trước, vì ngày hôm nay mới bắt đầu. */
+    fun reportDate(runDate: LocalDate, hour: Int): LocalDate = if (hour < 12) runDate.minusDays(1) else runDate
+
     fun runReportNow(context: Context) {
         WorkManager.getInstance(context).enqueue(
             OneTimeWorkRequestBuilder<DailyReportWorker>().setInputData(workDataOf("once" to true)).build(),
@@ -78,7 +81,7 @@ class DailyReportWorker(context: Context, params: WorkerParameters) : CoroutineW
         val zone = ZoneId.systemDefault()
         val now = System.currentTimeMillis()
         // Máy tắt lúc 21:00 thì worker chạy muộn, nhưng vẫn báo cáo cho đúng ngày đã hẹn.
-        val date = inputData.getString(Work.KEY_DATE)?.let(LocalDate::parse) ?: LocalDate.now(zone)
+        val date = inputData.getString(Work.KEY_DATE)?.let { Work.reportDate(LocalDate.parse(it), c.settings.reportHour) } ?: LocalDate.now(zone)
         val all = c.dao.transactions()
         val categories = c.dao.categories()
         val report = ReportBuilder.daily(date, all, categories, zone)

@@ -290,7 +290,7 @@ private fun Root(open: (Page) -> Unit) {
     GlassCard {
         SettingRow(
             title = "Giờ báo cáo hàng ngày",
-            detail = "Nhắc tổng kết thu chi và khoản sắp đến hạn",
+            detail = if (reportTime.first < 12) "Buổi sáng: tổng kết ngày hôm trước" else "Tổng kết thu chi trong ngày và khoản sắp đến hạn",
             icon = AppIcons.Bell,
             onClick = { pickTime = true },
         ) {
