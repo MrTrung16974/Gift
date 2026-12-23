@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Sổ Chi Tiêu</string>
+    <string name="share_receipt">Ghi biên lai vào Sổ Chi Tiêu</string>
 </resources>

@@ -11,6 +11,13 @@ object Deduplicator {
     fun fingerprint(bank: Bank, direction: Direction, amount: Long, content: String) =
         "$bank|$direction|$amount|${content.foldVietnamese()}"
 
+    /** Dấu của khoản ghi từ biên lai: thông báo đến sau của cùng giao dịch được gộp vào, không tạo khoản mới. */
+    fun receiptFingerprint(bank: Bank, amount: Long, content: String) =
+        RECEIPT + fingerprint(bank, Direction.OUT, amount, content)
+
+    const val RECEIPT = "receipt|"
+    const val RECEIPT_WINDOW = 5 * 60_000L
+
     /** @param sameFingerprint các giao dịch đã lưu có cùng [fingerprint]. */
     fun isDuplicate(new: ParsedTransaction, postedAt: Long, sameFingerprint: List<TransactionEntity>) =
         sameFingerprint.any { old ->

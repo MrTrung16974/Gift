@@ -89,6 +89,7 @@ private enum class Page(val title: String) {
     ACCOUNTS("Tài khoản của tôi"),
     RULES("Danh mục và từ khóa"),
     SAMPLES("Mẫu thông báo"),
+    BALANCE("Đối chiếu số dư"),
     BACKUP("Sao lưu & khôi phục"),
 }
 
@@ -130,6 +131,7 @@ fun SettingsScreen(modifier: Modifier) {
                 Page.ACCOUNTS -> OwnAccounts()
                 Page.RULES -> Rules()
                 Page.SAMPLES -> Samples()
+                Page.BALANCE -> BalancePage()
                 Page.BACKUP -> BackupPage()
             }
         }
@@ -269,6 +271,7 @@ private fun Root(open: (Page) -> Unit) {
         val navItems = listOf(
             Triple(Page.SOURCES, "Quyền hệ thống và app ngân hàng được đọc", AppIcons.Bank),
             Triple(Page.ACCOUNTS, "Nhận diện chuyển khoản giữa các tài khoản của bạn", AppIcons.SwapHorizontal),
+            Triple(Page.BALANCE, "Tìm khoản bị sót khi ngân hàng không gửi thông báo", AppIcons.Wallet),
             Triple(Page.RULES, "Quản lý danh mục và từ khóa tự gắn nhãn", AppIcons.Tag),
             Triple(Page.SAMPLES, "Xem thông báo đã lưu và tạo bản đã che", AppIcons.DocumentText),
         )

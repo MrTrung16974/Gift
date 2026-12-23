@@ -30,6 +30,13 @@ Mỗi khoản có số tiền dự kiến, ngày đến hạn và từ khóa. Kh
 chưa đóng có hạn gần nhất (sớm tối đa 10 ngày, trễ tối đa 20 ngày); sai thì sửa trong chi tiết giao dịch.
 Lời nhắc quá hạn và sắp đến hạn (3 ngày) nằm trong thông báo báo cáo hàng ngày.
 
+## Khi ngân hàng không gửi thông báo
+
+- **Chia sẻ biên lai:** chia sẻ ảnh biên lai tới "Ghi biên lai vào Sổ Chi Tiêu". ML Kit (mô hình nằm sẵn trong APK) đọc chữ trên máy,
+  `ReceiptParser` tìm số tiền, người nhận, nội dung và giờ theo nhãn. Thông báo của cùng giao dịch đến sau trong 5 phút được gộp vào.
+  Manifest gỡ các thành phần gửi số liệu của ML Kit.
+- **Đối chiếu số dư** (Cài đặt): số dư mong đợi = mốc gần nhất cộng trừ mọi giao dịch sau mốc của ngân hàng đó.
+
 ## Thêm bộ đọc cho một ngân hàng
 
 1. Trong app: Cài đặt → Mẫu thông báo → Tạo bản đã che, kiểm tra kỹ rồi chia sẻ.

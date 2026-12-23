@@ -21,8 +21,8 @@ android {
         applicationId = "vn.personal.sochitieu"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
     }
     signingConfigs {
         if (keystoreProps.isNotEmpty()) create("release") {
@@ -36,6 +36,7 @@ android {
         debug { applicationIdSuffix = ".debug" }
         release {
             isMinifyEnabled = false
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") } // Điện thoại thật; bỏ bản cho emulator x86.
             signingConfig = signingConfigs.findByName("release")
         }
     }
@@ -66,5 +67,6 @@ dependencies {
     implementation(libs.sqlcipher)
     implementation(libs.coroutines)
     implementation(libs.serialization)
+    implementation(libs.mlkit.text) // Bản kèm sẵn mô hình, nhận dạng ngay trên máy.
     testImplementation(libs.junit)
 }

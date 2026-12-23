@@ -19,23 +19,25 @@ class ReceiptStore(private val context: Context) {
         return File(dir, name)
     }
 
-    fun import(uri: Uri): String {
-        val bitmap = decode(uri)
+    fun import(uri: Uri): String = save(decode(uri))
+
+    fun save(bitmap: Bitmap): String {
         val name = "${UUID.randomUUID()}.jpg"
         file(name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 80, it) }
         return name
     }
 
-    private fun decode(uri: Uri): Bitmap {
+    /** @param maxSide cạnh dài mong muốn; ảnh trả về có thể lớn hơn nhưng dưới gấp đôi. */
+    fun decode(uri: Uri, maxSide: Int = MAX_SIDE): Bitmap {
         if (Build.VERSION.SDK_INT >= 28) {
             return ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { d, info, _ ->
                 d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                d.setTargetSampleSize(max(1, max(info.size.width, info.size.height) / MAX_SIDE))
+                d.setTargetSampleSize(max(1, max(info.size.width, info.size.height) / maxSide))
             }
         }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
-        val options = BitmapFactory.Options().apply { inSampleSize = max(1, max(bounds.outWidth, bounds.outHeight) / MAX_SIDE) }
+        val options = BitmapFactory.Options().apply { inSampleSize = max(1, max(bounds.outWidth, bounds.outHeight) / maxSide) }
         return context.contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, options) }
             ?: error("Không đọc được ảnh")
     }

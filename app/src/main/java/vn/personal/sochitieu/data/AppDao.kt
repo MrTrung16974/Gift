@@ -83,6 +83,17 @@ interface AppDao {
     @Query("UPDATE transactions SET billId = NULL, billMonth = NULL, billManual = 0 WHERE billId = :billId")
     suspend fun clearBill(billId: Long)
 
+    // Đối chiếu số dư
+    @Insert suspend fun insert(check: BalanceCheckEntity)
+    @Query("SELECT * FROM balance_checks ORDER BY checkedAt DESC, id DESC") fun observeBalanceChecks(): Flow<List<BalanceCheckEntity>>
+    @Query("SELECT * FROM balance_checks") suspend fun balanceChecks(): List<BalanceCheckEntity>
+    @Query("DELETE FROM balance_checks WHERE bank = :bank") suspend fun deleteBalanceChecks(bank: Bank)
+
+    /** Khoản ghi từ ảnh biên lai, đang chờ thông báo của chính giao dịch đó (nếu có). */
+    @Query("""SELECT * FROM transactions WHERE fingerprint LIKE 'receipt|%' AND balance IS NULL AND bank = :bank
+        AND direction = 'OUT' AND amount = :amount AND occurredAt BETWEEN :from AND :until ORDER BY occurredAt""")
+    suspend fun receiptsAwaitingNotification(bank: Bank, amount: Long, from: Long, until: Long): List<TransactionEntity>
+
     // Hóa đơn
     @Insert suspend fun insert(receipt: ReceiptEntity)
     @Delete suspend fun delete(receipt: ReceiptEntity)
@@ -106,6 +117,7 @@ interface AppDao {
     @Insert suspend fun insertBudgets(items: List<BudgetEntity>)
     @Insert suspend fun insertReceipts(items: List<ReceiptEntity>)
     @Insert suspend fun insertBills(items: List<MonthlyBillEntity>)
+    @Insert suspend fun insertBalanceChecks(items: List<BalanceCheckEntity>)
     @Insert suspend fun insertSources(items: List<BankSourceEntity>)
     @Query("DELETE FROM transactions") suspend fun clearTransactions()
     @Query("DELETE FROM rejected_pairs") suspend fun clearRejected()
@@ -115,4 +127,5 @@ interface AppDao {
     @Query("DELETE FROM bank_sources") suspend fun clearSources()
     @Query("DELETE FROM budgets") suspend fun clearBudgets()
     @Query("DELETE FROM monthly_bills") suspend fun clearBills()
+    @Query("DELETE FROM balance_checks") suspend fun clearBalanceChecks()
 }

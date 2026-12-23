@@ -8,6 +8,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import vn.personal.sochitieu.data.AppDatabase
+import vn.personal.sochitieu.data.BalanceCheckEntity
 import vn.personal.sochitieu.data.CategoryEntity
 import vn.personal.sochitieu.data.CategoryRuleEntity
 import vn.personal.sochitieu.data.MonthlyBillEntity
@@ -15,6 +16,8 @@ import vn.personal.sochitieu.data.RawNotificationEntity
 import vn.personal.sochitieu.data.ReceiptStore
 import vn.personal.sochitieu.data.Settings
 import vn.personal.sochitieu.data.TransactionEntity
+import vn.personal.sochitieu.domain.BalanceGap
+import vn.personal.sochitieu.domain.BalanceReconciler
 import vn.personal.sochitieu.domain.Bank
 import vn.personal.sochitieu.domain.Categorizer
 import vn.personal.sochitieu.domain.Deduplicator
@@ -70,6 +73,23 @@ class Ledger(
             val fingerprint = Deduplicator.fingerprint(raw.bank, parsed.direction, parsed.amount, parsed.content)
             if (Deduplicator.isDuplicate(parsed, raw.postedAt, dao.byFingerprint(fingerprint))) return@change null
 
+            if (parsed.direction == Direction.OUT) {
+                val receipt = dao.receiptsAwaitingNotification(
+                    raw.bank, parsed.amount,
+                    parsed.occurredAt - Deduplicator.RECEIPT_WINDOW, parsed.occurredAt + Deduplicator.RECEIPT_WINDOW,
+                ).minByOrNull { kotlin.math.abs(it.occurredAt - parsed.occurredAt) }
+                if (receipt != null) {
+                    // Giữ nội dung và danh mục người dùng đã xem lại, chỉ lấy dấu để nhận ra thông báo lặp.
+                    dao.update(
+                        receipt.copy(
+                            balance = parsed.balance, postedAt = raw.postedAt, occurredAt = parsed.occurredAt,
+                            timeFromText = parsed.timeFromText, fingerprint = fingerprint,
+                        ),
+                    )
+                    return@change null
+                }
+            }
+
             val pending = parsed.direction == Direction.OUT &&
                 TransferMatcher.mentionsOwnAccount(parsed.content, dao.ownAccounts())
             insertAndMatch(
@@ -96,6 +116,55 @@ class Ledger(
             ),
         )
     }
+
+    /** Khoản chi người dùng đã xem lại từ ảnh biên lai. */
+    suspend fun addFromReceipt(bank: Bank, amount: Long, occurredAt: Long, content: String, categoryId: Long?): TransactionEntity = change {
+        insertAndMatch(
+            TransactionEntity(
+                bank = bank, direction = Direction.OUT, type = TxType.EXPENSE, amount = amount,
+                occurredAt = occurredAt, postedAt = System.currentTimeMillis(), content = content,
+                categoryId = categoryId ?: categoryFor(Direction.OUT, content),
+                fingerprint = Deduplicator.receiptFingerprint(bank, amount, content),
+            ),
+        )
+    }
+
+    /** Lưu số dư mới làm mốc, không ghi thêm giao dịch. */
+    suspend fun setBalance(bank: Bank, balance: Long, now: Long = System.currentTimeMillis()) = change {
+        dao.insert(BalanceCheckEntity(bank = bank, balance = balance, checkedAt = now))
+    }
+
+    /**
+     * Ghi phần chênh lệch rồi lưu số dư mới làm mốc.
+     * @param counterpartId giao dịch ở ngân hàng khác, nếu phần chênh lệch là chuyển nội bộ.
+     * @return false nếu số liệu vừa thay đổi, người dùng cần xem lại.
+     */
+    suspend fun recordGap(bank: Bank, gap: BalanceGap, counterpartId: Long? = null, now: Long = System.currentTimeMillis()): Boolean = change {
+        val last = dao.balanceChecks().filter { it.bank == bank }.maxWithOrNull(compareBy({ it.checkedAt }, { it.id })) ?: return@change false
+        if (gap.difference == 0L || BalanceReconciler.expected(last, dao.transactions()) != gap.expected) return@change false
+        val direction = if (gap.difference < 0) Direction.OUT else Direction.IN
+        val amount = kotlin.math.abs(gap.difference)
+        val other = counterpartId?.let {
+            dao.transaction(it)?.takeIf { o -> o.linkedTransactionId == null && o.direction != direction } ?: return@change false
+        }
+        val content = when {
+            other != null -> "Chuyển nội bộ (đối chiếu số dư)"
+            direction == Direction.OUT -> "Chi chưa rõ (đối chiếu số dư)"
+            else -> "Thu chưa rõ (đối chiếu số dư)"
+        }
+        val tx = TransactionEntity(
+            bank = bank, direction = direction, type = direction.defaultType(), amount = amount,
+            occurredAt = other?.occurredAt ?: now, postedAt = now, content = content,
+            fingerprint = Deduplicator.fingerprint(bank, direction, amount, content), billManual = true,
+        )
+        // Không tự ghép: khoản chênh lệch không có giờ thật để so.
+        val saved = tx.copy(id = dao.insert(tx))
+        if (other != null) linkPair(saved, other, TransferState.MANUAL)
+        dao.insert(BalanceCheckEntity(bank = bank, balance = gap.actual, checkedAt = now))
+        true
+    }
+
+    suspend fun forgetBalance(bank: Bank) = change { dao.deleteBalanceChecks(bank) }
 
     private suspend fun categoryFor(direction: Direction, content: String) =
         if (direction == Direction.OUT) Categorizer.categorize(content, dao.rules()) else null
@@ -196,7 +265,11 @@ class Ledger(
                 categoryId = if (nextType == TxType.EXPENSE) categoryId else null,
                 billId = if (nextType == TxType.EXPENSE) current.billId else null,
                 billMonth = if (nextType == TxType.EXPENSE) current.billMonth else null,
-                fingerprint = Deduplicator.fingerprint(bank, direction, amount, cleanContent),
+                fingerprint = if (current.fingerprint.startsWith(Deduplicator.RECEIPT) && direction == Direction.OUT) {
+                    Deduplicator.receiptFingerprint(bank, amount, cleanContent)
+                } else {
+                    Deduplicator.fingerprint(bank, direction, amount, cleanContent)
+                },
                 needsReview = false,
             )
         }

@@ -28,8 +28,10 @@ data class BackupData(
     val sources: List<BankSourceEntity>,
     /** Có từ phiên bản 2; file cũ không có trường này. */
     val bills: List<MonthlyBillEntity> = emptyList(),
+    /** Có từ phiên bản 3. */
+    val balanceChecks: List<BalanceCheckEntity> = emptyList(),
 ) {
-    companion object { const val VERSION = 2 }
+    companion object { const val VERSION = 3 }
 }
 
 class Backup(private val context: Context, private val db: AppDatabase, private val receipts: ReceiptStore) {
@@ -42,7 +44,7 @@ class Backup(private val context: Context, private val db: AppDatabase, private 
                 BackupData(
                     transactions = dao.transactions(), rejectedPairs = dao.rejectedPairs(), ownAccounts = dao.ownAccounts(),
                     categories = dao.categories(), rules = dao.rules(), budgets = dao.budgets(),
-                    receipts = dao.receipts(), sources = dao.sources(), bills = dao.bills(),
+                    receipts = dao.receipts(), sources = dao.sources(), bills = dao.bills(), balanceChecks = dao.balanceChecks(),
                 )
             }
             ZipOutputStream(zip.outputStream()).use { out ->
@@ -90,10 +92,10 @@ class Backup(private val context: Context, private val db: AppDatabase, private 
     private suspend fun replaceAll(d: BackupData) {
         // Xóa bảng cha sẽ kéo theo receipts và category_rules.
         dao.clearTransactions(); dao.clearRejected(); dao.clearOwnAccounts(); dao.clearBudgets()
-        dao.clearCategories(); dao.clearAlertState(); dao.clearSources(); dao.clearBills()
+        dao.clearCategories(); dao.clearAlertState(); dao.clearSources(); dao.clearBills(); dao.clearBalanceChecks()
         dao.insertCategories(d.categories); dao.insertRules(d.rules); dao.insertBudgets(d.budgets)
         dao.insertTransactions(d.transactions); dao.insertReceipts(d.receipts); dao.insertRejected(d.rejectedPairs)
-        dao.insertOwnAccounts(d.ownAccounts); dao.insertSources(d.sources); dao.insertBills(d.bills)
+        dao.insertOwnAccounts(d.ownAccounts); dao.insertSources(d.sources); dao.insertBills(d.bills); dao.insertBalanceChecks(d.balanceChecks)
     }
 
     private inline fun <T> withTemp(block: (File) -> T): T {

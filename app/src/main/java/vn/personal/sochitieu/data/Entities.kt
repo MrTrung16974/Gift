@@ -137,3 +137,13 @@ data class ReceiptEntity(
 @Serializable
 @Entity(tableName = "bank_sources")
 data class BankSourceEntity(@PrimaryKey val packageName: String, val bank: Bank, val appLabel: String)
+
+/** Số dư người dùng tự nhập, làm mốc để tính lần đối chiếu sau. */
+@Serializable
+@Entity(tableName = "balance_checks", indices = [Index("bank", "checkedAt")])
+data class BalanceCheckEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val bank: Bank,
+    val balance: Long,
+    val checkedAt: Long,
+)

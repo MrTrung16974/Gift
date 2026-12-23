@@ -6,6 +6,7 @@ import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import vn.personal.sochitieu.domain.pbkdf2
+import vn.personal.sochitieu.domain.Bank
 import java.security.MessageDigest
 import java.security.SecureRandom
 import kotlin.math.min
@@ -86,6 +87,11 @@ class Settings(context: Context) {
     }
 
     fun toggleHideAmounts() = setHideAmounts(!hideAmountsState.value)
+
+    /** Ngân hàng chọn ở lần ghi biên lai trước, dùng khi không biết ảnh đến từ app nào. */
+    var lastReceiptBank: Bank?
+        get() = Bank.entries.find { it.name == prefs.getString("last_receipt_bank", null) }
+        set(v) = prefs.edit { putString("last_receipt_bank", v?.name) }
 
     /** Lúc báo cáo gần nhất được tạo, để báo cáo sau nhắc các giao dịch đến muộn. */
     var lastReportAt: Long

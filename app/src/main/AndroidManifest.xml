@@ -34,6 +34,33 @@
             </intent-filter>
         </activity>
 
+        <!-- Nhận ảnh biên lai từ nút Chia sẻ của app ngân hàng hoặc thư viện ảnh. -->
+        <activity
+            android:name=".ui.ShareReceiptActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/share_receipt"
+            android:taskAffinity=""
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter android:label="@string/share_receipt">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- Bộ gửi số liệu sử dụng đi kèm ML Kit: app không có mạng và cũng không muốn gửi. -->
+        <service
+            android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"
+            tools:node="remove" />
+        <service
+            android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService"
+            tools:node="remove" />
+        <receiver
+            android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver"
+            tools:node="remove" />
+
         <service
             android:name=".service.BankNotificationListener"
             android:exported="true"
