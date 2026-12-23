@@ -58,6 +58,7 @@ import vn.personal.sochitieu.data.ReceiptEntity
 import vn.personal.sochitieu.domain.Bank
 import vn.personal.sochitieu.domain.ReceiptDraft
 import vn.personal.sochitieu.domain.ReceiptParser
+import vn.personal.sochitieu.domain.TransferMatcher
 import vn.personal.sochitieu.domain.TxType
 import vn.personal.sochitieu.domain.formatVnd
 import vn.personal.sochitieu.domain.sameAsReceipt
@@ -178,6 +179,8 @@ private fun Form(r: Reading.Done, bank: Bank?, onBank: (Bank) -> Unit, onClose: 
     var saving by remember { mutableStateOf(false) }
     val image = remember(r) { r.image.asImageBitmap() }
     val value = amount.toLongOrNull() ?: 0
+    val own by observe { it.observeOwnAccounts() }
+    val ownTarget = remember(own, bank) { bank?.let { TransferMatcher.ownCounterpart(draft.fullText, it, own) } }
     val existing = remember(txs, bank, value, at) { bank?.let { sameAsReceipt(txs, it, value, at) } }
 
     /** Chạy trong scope của app, để đóng màn hình giữa chừng không làm lưu dở. */
@@ -240,6 +243,7 @@ private fun Form(r: Reading.Done, bank: Bank?, onBank: (Bank) -> Unit, onClose: 
     }
     SettingRow("Lưu kèm ảnh biên lai", "Ảnh nằm trong bộ nhớ riêng của app") { Switch(keepImage, { keepImage = it }) }
 
+    if (ownTarget != null) Hint("Trên biên lai có số tài khoản ${ownTarget.label} của bạn, nên khoản này sẽ được ghi là chuyển nội bộ.")
     val ready = value > 0 && bank != null && !saving
     if (existing != null) {
         GlassCard {
@@ -253,7 +257,7 @@ private fun Form(r: Reading.Done, bank: Bank?, onBank: (Bank) -> Unit, onClose: 
     Button(
         onClick = {
             save {
-                val tx = c.ledger.addFromReceipt(bank!!, value, at, content.trim().ifEmpty { "Chuyển khoản" }, categoryId)
+                val tx = c.ledger.addFromReceipt(bank!!, value, at, content.trim().ifEmpty { "Chuyển khoản" }, categoryId, draft.fullText)
                 c.settings.lastReceiptBank = bank
                 tx.id to if (tx.type == TxType.TRANSFER) "Đã ghi và ghép là chuyển nội bộ." else "Đã ghi khoản chi ${formatVnd(value)}."
             }

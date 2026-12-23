@@ -12,6 +12,7 @@ import vn.personal.sochitieu.data.BalanceCheckEntity
 import vn.personal.sochitieu.data.CategoryEntity
 import vn.personal.sochitieu.data.CategoryRuleEntity
 import vn.personal.sochitieu.data.MonthlyBillEntity
+import vn.personal.sochitieu.data.OwnAccountEntity
 import vn.personal.sochitieu.data.RawNotificationEntity
 import vn.personal.sochitieu.data.ReceiptStore
 import vn.personal.sochitieu.data.Settings
@@ -73,21 +74,20 @@ class Ledger(
             val fingerprint = Deduplicator.fingerprint(raw.bank, parsed.direction, parsed.amount, parsed.content)
             if (Deduplicator.isDuplicate(parsed, raw.postedAt, dao.byFingerprint(fingerprint))) return@change null
 
-            if (parsed.direction == Direction.OUT) {
-                val receipt = dao.receiptsAwaitingNotification(
-                    raw.bank, parsed.amount,
-                    parsed.occurredAt - Deduplicator.RECEIPT_WINDOW, parsed.occurredAt + Deduplicator.RECEIPT_WINDOW,
-                ).minByOrNull { kotlin.math.abs(it.occurredAt - parsed.occurredAt) }
-                if (receipt != null) {
-                    // Giữ nội dung và danh mục người dùng đã xem lại, chỉ lấy dấu để nhận ra thông báo lặp.
-                    dao.update(
-                        receipt.copy(
-                            balance = parsed.balance, postedAt = raw.postedAt, occurredAt = parsed.occurredAt,
-                            timeFromText = parsed.timeFromText, fingerprint = fingerprint,
-                        ),
-                    )
-                    return@change null
-                }
+            val awaiting = dao.awaitingNotification(
+                raw.bank, parsed.direction, parsed.amount,
+                parsed.occurredAt - Deduplicator.AWAIT_WINDOW, parsed.occurredAt + Deduplicator.AWAIT_WINDOW,
+            ).minByOrNull { kotlin.math.abs(it.occurredAt - parsed.occurredAt) }
+            if (awaiting != null) {
+                // Biên lai: giữ nội dung và danh mục người dùng đã xem lại. Vế tự suy ra: lấy nội dung thật.
+                dao.update(
+                    awaiting.copy(
+                        balance = parsed.balance, postedAt = raw.postedAt, occurredAt = parsed.occurredAt,
+                        timeFromText = parsed.timeFromText, fingerprint = fingerprint,
+                        content = if (Deduplicator.isInferred(awaiting)) parsed.content else awaiting.content,
+                    ),
+                )
+                return@change null
             }
 
             val pending = parsed.direction == Direction.OUT &&
@@ -101,7 +101,7 @@ class Ledger(
                     transferState = if (pending) TransferState.PENDING else TransferState.NONE,
                     needsReview = !parsed.confident && !settings.trustGenericParser, fingerprint = fingerprint,
                 ),
-            )
+            ).let { linkOwnAccount(it, "${raw.title}\n${raw.text}") }
         }
         if (saved?.transferState == TransferState.PENDING) schedulePendingChecks()
     }
@@ -118,15 +118,60 @@ class Ledger(
     }
 
     /** Khoản chi người dùng đã xem lại từ ảnh biên lai. */
-    suspend fun addFromReceipt(bank: Bank, amount: Long, occurredAt: Long, content: String, categoryId: Long?): TransactionEntity = change {
+    suspend fun addFromReceipt(bank: Bank, amount: Long, occurredAt: Long, content: String, categoryId: Long?, fullText: String): TransactionEntity = change {
         insertAndMatch(
             TransactionEntity(
                 bank = bank, direction = Direction.OUT, type = TxType.EXPENSE, amount = amount,
-                occurredAt = occurredAt, postedAt = System.currentTimeMillis(), content = content,
+                occurredAt = occurredAt, postedAt = occurredAt, timeFromText = true, content = content, // Chia sẻ trễ vẫn so theo giờ chuyển.
                 categoryId = categoryId ?: categoryFor(Direction.OUT, content),
                 fingerprint = Deduplicator.receiptFingerprint(bank, amount, content),
             ),
+        ).let { linkOwnAccount(it, fullText) }
+    }
+
+    /** Thông báo có số tài khoản của mình ở ngân hàng khác: tự ghi thành chuyển nội bộ, tạo luôn vế còn thiếu. */
+    private suspend fun linkOwnAccount(tx: TransactionEntity, text: String): TransactionEntity {
+        if (tx.linkedTransactionId != null) return tx
+        val counterpart = TransferMatcher.ownCounterpart(text, tx.bank, dao.ownAccounts()) ?: return tx
+        // Có sẵn ứng viên thật nhưng chưa rõ cặp nào: để người dùng chọn, không tạo thêm vế mới.
+        val rejected = dao.rejectedPairs().toSet()
+        if (dao.matchPool(tx.amount, tx.direction.opposite(), tx.bank).any { TransferMatcher.isCandidate(tx, it, rejected) }) return tx
+        return createLeg(tx, counterpart, TransferState.AUTO)
+    }
+
+    private fun Direction.opposite() = if (this == Direction.IN) Direction.OUT else Direction.IN
+
+    private suspend fun createLeg(tx: TransactionEntity, bank: Bank, state: TransferState): TransactionEntity {
+        val direction = tx.direction.opposite()
+        val content = if (direction == Direction.OUT) "Chuyển sang ${tx.bank.label}" else "Nhận từ ${tx.bank.label}"
+        val leg = TransactionEntity(
+            bank = bank, direction = direction, type = direction.defaultType(), amount = tx.amount, occurredAt = tx.occurredAt,
+            postedAt = tx.postedAt, timeFromText = tx.timeFromText, content = content,
+            fingerprint = Deduplicator.inferredFingerprint(bank, direction, tx.amount, content),
         )
+        linkPair(tx, leg.copy(id = dao.insert(leg)), state)
+        return dao.transaction(tx.id)!!
+    }
+
+    /** Người dùng cho biết khoản này là chuyển từ hoặc sang một ngân hàng khác của mình. */
+    suspend fun markOwnTransfer(id: Long, bank: Bank) = change {
+        val tx = dao.transaction(id) ?: return@change
+        if (tx.linkedTransactionId == null && tx.bank != bank) createLeg(tx, bank, TransferState.MANUAL)
+    }
+
+    /**
+     * Lưu tài khoản của mình rồi dò lại giao dịch cũ. Bản thô của thông báo (giữ 14 ngày) được đọc lại
+     * vì số tài khoản thường nằm ngoài phần nội dung.
+     * @return số giao dịch vừa được nhận ra là chuyển nội bộ.
+     */
+    suspend fun saveOwnAccount(account: OwnAccountEntity): Int = change {
+        dao.upsert(account)
+        val split = dao.rejectedPairs().flatMap { listOf(it.firstId, it.secondId) }.toSet()
+        dao.transactions().filter { it.linkedTransactionId == null && it.id !in split }.count { old ->
+            val tx = dao.transaction(old.id)!! // Có thể vừa được ghép ở vòng trước.
+            val raws = dao.rawAt(tx.bank, tx.postedAt).joinToString("\n") { "${it.title}\n${it.text}" }
+            tx.linkedTransactionId == null && linkOwnAccount(tx, "${tx.content}\n$raws").linkedTransactionId != null
+        }
     }
 
     /** Lưu số dư mới làm mốc, không ghi thêm giao dịch. */
@@ -329,8 +374,17 @@ class Ledger(
     suspend fun unlink(id: Long) = change {
         val tx = dao.transaction(id) ?: return@change
         val other = tx.linkedTransactionId?.let { dao.transaction(it) }
-        listOfNotNull(tx, other).forEach { dao.update(it.unlinked()) }
+        // Vế do app tự tạo không phải giao dịch thật, nên biến mất khi tách.
+        listOfNotNull(tx, other).forEach { if (Deduplicator.isInferred(it)) removeTransaction(it.id) else dao.update(it.unlinked()) }
         if (other != null) dao.reject(TransferMatcher.pairOf(tx.id, other.id))
+    }
+
+    /** @return tên các ảnh cần xóa sau khi ghi xong. */
+    private suspend fun removeTransaction(id: Long): List<String> {
+        val files = dao.receiptsOf(id).map { it.fileName }
+        dao.deleteRejectedOf(id)
+        dao.deleteTransaction(id)
+        return files
     }
 
     private fun TransactionEntity.unlinked() = copy(
@@ -354,10 +408,13 @@ class Ledger(
     suspend fun delete(id: Long) {
         val files = change {
             val tx = dao.transaction(id) ?: return@change emptyList()
-            tx.linkedTransactionId?.let { dao.transaction(it) }?.let { dao.update(it.unlinked()) }
-            val files = dao.receiptsOf(id).map { it.fileName }
-            dao.deleteRejectedOf(id)
-            dao.deleteTransaction(id)
+            val other = tx.linkedTransactionId?.let { dao.transaction(it) }
+            val files = removeTransaction(id)
+            if (other == null) return@change files
+            if (Deduplicator.isInferred(other)) return@change files + removeTransaction(other.id)
+            dao.update(other.unlinked())
+            // Xóa vế tự tạo nghĩa là không đồng ý: đừng tạo lại ở lần dò sau.
+            if (Deduplicator.isInferred(tx)) dao.reject(TransferMatcher.pairOf(id, other.id))
             files
         }
         files.forEach { receipts.file(it).delete() }

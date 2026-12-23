@@ -33,6 +33,7 @@ interface AppDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertRaw(raw: RawNotificationEntity): Long
     @Query("UPDATE raw_notifications SET parsed = 1 WHERE id = :id") suspend fun markParsed(id: Long)
     @Query("SELECT * FROM raw_notifications ORDER BY postedAt DESC") fun observeRaw(): Flow<List<RawNotificationEntity>>
+    @Query("SELECT * FROM raw_notifications WHERE bank = :bank AND postedAt = :postedAt") suspend fun rawAt(bank: Bank, postedAt: Long): List<RawNotificationEntity>
     @Query("DELETE FROM raw_notifications WHERE postedAt < :before") suspend fun deleteRawBefore(before: Long)
 
     // Chuyển khoản nội bộ
@@ -41,7 +42,7 @@ interface AppDao {
     @Query("DELETE FROM rejected_pairs WHERE firstId = :id OR secondId = :id") suspend fun deleteRejectedOf(id: Long)
     @Query("SELECT * FROM rejected_pairs") suspend fun rejectedPairs(): List<RejectedPairEntity>
     @Query("SELECT * FROM rejected_pairs") fun observeRejected(): Flow<List<RejectedPairEntity>>
-    @Insert suspend fun insert(account: OwnAccountEntity)
+    @Upsert suspend fun upsert(account: OwnAccountEntity)
     @Delete suspend fun delete(account: OwnAccountEntity)
     @Query("SELECT * FROM own_accounts ORDER BY id") fun observeOwnAccounts(): Flow<List<OwnAccountEntity>>
     @Query("SELECT * FROM own_accounts") suspend fun ownAccounts(): List<OwnAccountEntity>
@@ -89,10 +90,10 @@ interface AppDao {
     @Query("SELECT * FROM balance_checks") suspend fun balanceChecks(): List<BalanceCheckEntity>
     @Query("DELETE FROM balance_checks WHERE bank = :bank") suspend fun deleteBalanceChecks(bank: Bank)
 
-    /** Khoản ghi từ ảnh biên lai, đang chờ thông báo của chính giao dịch đó (nếu có). */
-    @Query("""SELECT * FROM transactions WHERE fingerprint LIKE 'receipt|%' AND balance IS NULL AND bank = :bank
-        AND direction = 'OUT' AND amount = :amount AND occurredAt BETWEEN :from AND :until ORDER BY occurredAt""")
-    suspend fun receiptsAwaitingNotification(bank: Bank, amount: Long, from: Long, until: Long): List<TransactionEntity>
+    /** Khoản ghi từ biên lai hoặc suy ra từ ngân hàng bên kia, đang chờ thông báo của chính giao dịch đó (nếu có). */
+    @Query("""SELECT * FROM transactions WHERE (fingerprint LIKE 'receipt|%' OR fingerprint LIKE 'inferred|%') AND balance IS NULL
+        AND bank = :bank AND direction = :direction AND amount = :amount AND occurredAt BETWEEN :from AND :until ORDER BY occurredAt""")
+    suspend fun awaitingNotification(bank: Bank, direction: Direction, amount: Long, from: Long, until: Long): List<TransactionEntity>
 
     // Hóa đơn
     @Insert suspend fun insert(receipt: ReceiptEntity)

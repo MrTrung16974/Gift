@@ -81,6 +81,8 @@ data class OwnAccountEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     /** Số tài khoản hoặc tên chủ tài khoản. */
     val value: String,
+    /** Ngân hàng của số tài khoản; null với tên, hoặc số lưu từ phiên bản cũ. */
+    val bank: Bank? = null,
 )
 
 @Serializable

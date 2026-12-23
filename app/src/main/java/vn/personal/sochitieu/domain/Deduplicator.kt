@@ -15,8 +15,15 @@ object Deduplicator {
     fun receiptFingerprint(bank: Bank, amount: Long, content: String) =
         RECEIPT + fingerprint(bank, Direction.OUT, amount, content)
 
+    /** Dấu của vế chuyển khoản app tự tạo vì ngân hàng đó không gửi thông báo. */
+    fun inferredFingerprint(bank: Bank, direction: Direction, amount: Long, content: String) =
+        INFERRED + fingerprint(bank, direction, amount, content)
+
+    fun isInferred(tx: TransactionEntity) = tx.fingerprint.startsWith(INFERRED)
+
+    const val INFERRED = "inferred|"
     const val RECEIPT = "receipt|"
-    const val RECEIPT_WINDOW = 5 * 60_000L
+    const val AWAIT_WINDOW = 5 * 60_000L
 
     /** @param sameFingerprint các giao dịch đã lưu có cùng [fingerprint]. */
     fun isDuplicate(new: ParsedTransaction, postedAt: Long, sameFingerprint: List<TransactionEntity>) =

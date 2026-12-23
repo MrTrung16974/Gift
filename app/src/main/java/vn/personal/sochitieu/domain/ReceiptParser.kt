@@ -23,6 +23,8 @@ data class ReceiptDraft(
     val note: String?,
     /** Biên lai ghi thất bại hoặc đang xử lý. */
     val notCompleted: Boolean,
+    /** Toàn bộ chữ đọc được, để tìm số tài khoản của mình. */
+    val fullText: String,
 ) {
     val content get() = listOfNotNull(note, recipient).joinToString(" - ")
 }
@@ -48,6 +50,7 @@ class ReceiptParser(private val zone: ZoneId = ZoneId.systemDefault()) {
             recipient = valueOf(rows, RECIPIENT)?.takeIf { v -> v.any(Char::isLetter) },
             note = valueOf(rows, NOTE),
             notCompleted = rows.any { r -> NOT_COMPLETED.any { it in r.folded } },
+            fullText = rows.joinToString("\n") { it.text },
         )
     }
 

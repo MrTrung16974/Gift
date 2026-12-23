@@ -13,8 +13,8 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         CategoryEntity::class, CategoryRuleEntity::class, BudgetEntity::class, AlertStateEntity::class,
         ReceiptEntity::class, BankSourceEntity::class, MonthlyBillEntity::class, BalanceCheckEntity::class,
     ],
-    version = 3,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+    version = 4,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): AppDao

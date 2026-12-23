@@ -906,6 +906,11 @@ private fun TransactionDetailSheet(
                 } else {
                     Hint("Gộp với giao dịch ngược chiều ở ngân hàng khác để không tính trùng thu chi.")
                     TextButton({ merging = true }) { Text("Gộp với giao dịch khác") }
+                    val incoming = tx.direction == Direction.IN
+                    Hint(if (incoming) "Hoặc tôi tự chuyển từ:" else "Hoặc tôi tự chuyển sang:")
+                    Choices<Bank?>(Bank.entries.filter { it != tx.bank && it != Bank.OTHER }, null, { it!!.label }, Modifier.padding(top = 4.dp)) {
+                        scope.launch { c.ledger.markOwnTransfer(tx.id, it!!) }
+                    }
                 }
             }
 

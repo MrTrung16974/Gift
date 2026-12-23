@@ -31,7 +31,7 @@ data class BackupData(
     /** Có từ phiên bản 3. */
     val balanceChecks: List<BalanceCheckEntity> = emptyList(),
 ) {
-    companion object { const val VERSION = 3 }
+    companion object { const val VERSION = 4 }
 }
 
 class Backup(private val context: Context, private val db: AppDatabase, private val receipts: ReceiptStore) {

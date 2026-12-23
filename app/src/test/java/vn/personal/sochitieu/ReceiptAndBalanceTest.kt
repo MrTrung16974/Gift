@@ -6,12 +6,14 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import vn.personal.sochitieu.data.BalanceCheckEntity
+import vn.personal.sochitieu.data.OwnAccountEntity
 import vn.personal.sochitieu.domain.BalanceGap
 import vn.personal.sochitieu.domain.BalanceReconciler
 import vn.personal.sochitieu.domain.Bank
 import vn.personal.sochitieu.domain.Direction
 import vn.personal.sochitieu.domain.OcrLine
 import vn.personal.sochitieu.domain.ReceiptParser
+import vn.personal.sochitieu.domain.TransferMatcher
 import vn.personal.sochitieu.domain.TxType
 import vn.personal.sochitieu.domain.sameAsReceipt
 
@@ -93,5 +95,34 @@ class ReceiptAndBalanceTest {
         assertEquals(listOf(1L), BalanceReconciler.transferCandidates(check, missing, txs).map { it.id })
         assertEquals(listOf(4L), BalanceReconciler.transferCandidates(check, BalanceGap(9_500_000, 10_000_000), txs).map { it.id })
         assertTrue(BalanceReconciler.transferCandidates(check, BalanceGap(1, 1), txs).isEmpty())
+    }
+
+    // Tài khoản của mình
+    private val own = listOf(
+        OwnAccountEntity(1, "19031234567890", Bank.TECHCOMBANK), OwnAccountEntity(2, "0349998888", Bank.MB), OwnAccountEntity(3, "NGUYEN VAN A"),
+    )
+    private fun source(text: String, bank: Bank = Bank.MB, accounts: List<OwnAccountEntity> = own) = TransferMatcher.ownCounterpart(text, bank, accounts)
+
+    @Test fun ownAccountNumberTellsTheOtherBank() {
+        assertEquals(Bank.TECHCOMBANK, source("TK 0349998888|GD: +500,000VND|TU: NGUYEN VAN A - 19031234567890|ND: ck"))
+        assertEquals(Bank.TECHCOMBANK, source("tu TK 1903xxxx7890 chuyen den"))
+        assertEquals(Bank.TECHCOMBANK, source("tu ******7890"))
+        assertEquals(Bank.MB, source("chuyen toi 0349998888", Bank.TECHCOMBANK))
+    }
+
+    @Test fun unrelatedNumbersAreNotOwnAccounts() {
+        assertNull("chỉ có tài khoản nhận của chính ngân hàng này", source("TK 0349998888: +500,000VND"))
+        assertNull("số dài hơn", source("ref 190312345678901"))
+        assertNull("số cuối khác", source("tu 1903xxxx7891"))
+        assertNull("thấy quá ít số", source("tu xxx890"))
+        assertNull("tên không đủ chắc", source("NGUYEN VAN A chuyen tien"))
+        assertNull("chưa chọn ngân hàng", source("tu 19031234567890", accounts = listOf(OwnAccountEntity(1, "19031234567890"))))
+        assertNull("hai ngân hàng cùng khớp", source("19031234567890 8901112223", accounts = own + OwnAccountEntity(4, "8901112223", Bank.TIMO)))
+    }
+
+    @Test fun onlyNumbersCountAsAccounts() {
+        assertEquals("19031234567890", TransferMatcher.accountDigits("1903 1234 5678 90"))
+        assertNull(TransferMatcher.accountDigits("12345"))
+        assertNull(TransferMatcher.accountDigits("NGUYEN VAN A"))
     }
 }

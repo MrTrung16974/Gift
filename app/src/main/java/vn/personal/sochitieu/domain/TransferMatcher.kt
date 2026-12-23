@@ -43,6 +43,32 @@ object TransferMatcher {
 
     fun pairOf(a: Long, b: Long) = RejectedPairEntity(minOf(a, b), maxOf(a, b))
 
+    private const val MIN_ACCOUNT_DIGITS = 6
+    private val MASKED = Regex("""(?<![\p{L}\d*])(\d*)[xX*•]{2,}(\d*)(?![\p{L}\d*])""")
+
+    /** Số tài khoản (không phải tên): đủ chắc để tự kết luận là chuyển cho chính mình. */
+    fun accountDigits(value: String): String? =
+        value.filterNot { it == ' ' || it == '.' || it == '-' }.takeIf { v -> v.length >= MIN_ACCOUNT_DIGITS && v.all { it in '0'..'9' } }
+
+    /**
+     * Ngân hàng khác của mình có số tài khoản xuất hiện trong thông báo.
+     * @return null nếu không có, hoặc có từ hai ngân hàng trở lên nên không biết chọn bên nào.
+     */
+    fun ownCounterpart(text: String, bank: Bank, own: List<OwnAccountEntity>): Bank? =
+        own.filter { it.bank != null && it.bank != bank }
+            .filter { a -> accountDigits(a.value)?.let { containsAccount(text, it) } == true }
+            .mapNotNull { it.bank }.distinct().singleOrNull()
+
+    /** Khớp cả số bị che một phần như 1903xxxx8888, miễn còn thấy ít nhất 4 số cuối hoặc 6 số tổng cộng. */
+    private fun containsAccount(text: String, digits: String): Boolean {
+        if (Regex("(?<!\\d)$digits(?!\\d)").containsMatchIn(text)) return true
+        return MASKED.findAll(text).any { m ->
+            val (head, tail) = m.destructured
+            (tail.length >= 4 || (tail.length >= 3 && head.length + tail.length >= 6)) &&
+                head.length + tail.length < digits.length && digits.startsWith(head) && digits.endsWith(tail)
+        }
+    }
+
     /** Nội dung có nhắc đến tài khoản/tên của mình không. Chỉ đủ để hoãn cảnh báo, không đủ để kết luận. */
     fun mentionsOwnAccount(content: String, own: List<OwnAccountEntity>): Boolean {
         val folded = content.foldVietnamese()

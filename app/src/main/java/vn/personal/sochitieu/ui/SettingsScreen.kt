@@ -79,7 +79,9 @@ import vn.personal.sochitieu.data.CategoryRuleEntity
 import vn.personal.sochitieu.data.OwnAccountEntity
 import vn.personal.sochitieu.data.ThemeMode
 import vn.personal.sochitieu.domain.BackupException
+import vn.personal.sochitieu.domain.Bank
 import vn.personal.sochitieu.domain.SampleMasker
+import vn.personal.sochitieu.domain.TransferMatcher
 import vn.personal.sochitieu.work.Work
 import java.time.LocalDate
 
@@ -518,26 +520,52 @@ private fun AddField(label: String, buttonText: String = "Thêm", onAdd: (String
 @Composable
 private fun OwnAccounts() {
     val c = rememberContainer()
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val palette = LocalPalette.current
     val accounts by observe { it.observeOwnAccounts() }
+    // Số tài khoản đang chờ chọn ngân hàng.
+    var choosing by remember { mutableStateOf<OwnAccountEntity?>(null) }
+
+    fun save(account: OwnAccountEntity) = scope.launch {
+        val found = c.ledger.saveOwnAccount(account)
+        if (found > 0) context.toast("Đã nhận ra $found giao dịch cũ là chuyển nội bộ.")
+    }
 
     GlassCard {
-        Hint("Nhập số tài khoản hoặc họ tên của bạn. Khi khoản trừ tiền có nhắc đến chúng, cảnh báo hạn mức được hoãn 60 giây để chờ thông báo cộng tiền tương ứng.")
+        Hint(
+            "Thêm số tài khoản của bạn ở mọi ngân hàng. Khi một thông báo có số tài khoản của bạn ở ngân hàng khác, app tự ghi là " +
+                "chuyển nội bộ, kể cả khi ngân hàng kia không gửi thông báo.",
+        )
+        Spacer(Modifier.height(6.dp))
+        Hint("Họ tên thì chưa đủ chắc chắn, nên chỉ dùng để hoãn cảnh báo hạn mức 60 giây.")
         Spacer(Modifier.height(10.dp))
-        AddField("Số tài khoản hoặc họ tên") { v -> scope.launch { c.dao.insert(OwnAccountEntity(value = v)) } }
+        AddField("Số tài khoản hoặc họ tên") { v ->
+            val digits = TransferMatcher.accountDigits(v)
+            if (digits != null) choosing = OwnAccountEntity(value = digits) else save(OwnAccountEntity(value = v))
+        }
     }
 
     if (accounts.isEmpty()) {
         EmptyStateCard(
             icon = AppIcons.SwapHorizontal,
             title = "Chưa thêm tài khoản của bạn",
-            subtitle = "Thêm số tài khoản hoặc họ tên không dấu (ví dụ: NGUYEN VAN A) để app nhận diện chuyển nội bộ mượt hơn.",
+            subtitle = "Thêm số tài khoản Techcombank, MB, Timo… để app tự nhận ra tiền bạn chuyển cho chính mình.",
         )
     } else {
         GlassCard {
             accounts.forEachIndexed { idx, a ->
-                SettingRow(a.value, icon = AppIcons.Bank) {
+                val isNumber = TransferMatcher.accountDigits(a.value) != null
+                SettingRow(
+                    a.value,
+                    detail = when {
+                        !isNumber -> "Họ tên"
+                        a.bank == null -> "Chạm để chọn ngân hàng"
+                        else -> a.bank.label
+                    },
+                    icon = AppIcons.Bank,
+                    onClick = if (isNumber) ({ choosing = a }) else null,
+                ) {
                     IconButton({ scope.launch { c.dao.delete(a) } }) {
                         Icon(AppIcons.Trash, "Xóa", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                     }
@@ -545,6 +573,21 @@ private fun OwnAccounts() {
                 if (idx < accounts.lastIndex) HorizontalDivider(color = palette.subtleDivider)
             }
         }
+    }
+
+    choosing?.let { a ->
+        AlertDialog(
+            onDismissRequest = { choosing = null },
+            title = { Text("${a.value} thuộc ngân hàng nào?") },
+            text = {
+                Column {
+                    Bank.entries.forEach { b ->
+                        TextButton({ choosing = null; save(a.copy(bank = b)) }) { Text(if (b == Bank.OTHER) "Ngân hàng khác" else b.label) }
+                    }
+                }
+            },
+            confirmButton = { TextButton({ choosing = null }) { Text("Hủy") } },
+        )
     }
 }
 
