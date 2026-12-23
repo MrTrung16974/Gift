@@ -81,7 +81,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vn.personal.sochitieu.data.CategoryEntity
+import vn.personal.sochitieu.domain.Bank
+import vn.personal.sochitieu.domain.BankFlow
 import vn.personal.sochitieu.domain.Bucket
+import vn.personal.sochitieu.domain.MonthPlan
 import vn.personal.sochitieu.domain.BudgetCalculator
 import vn.personal.sochitieu.domain.Csv
 import vn.personal.sochitieu.domain.MonthlyBills
@@ -117,12 +120,15 @@ fun ReportScreen(modifier: Modifier) {
     val txs by observe { it.observeTransactions() }
     val categories by observe { it.observeCategories() }
     val bills by observe { it.observeBills() }
+    val groups by observe { it.observePlanGroups() }
 
     var kind by rememberSaveable { mutableStateOf(PeriodKind.MONTH) }
     var anchorDay by rememberSaveable { mutableLongStateOf(today.toEpochDay()) }
     var customFrom by rememberSaveable { mutableLongStateOf(today.withDayOfMonth(1).toEpochDay()) }
     var customTo by rememberSaveable { mutableLongStateOf(today.toEpochDay()) }
     var picking by remember { mutableStateOf(false) }
+    var bank by rememberSaveable { mutableStateOf<Bank?>(null) }
+    var editingPlan by remember { mutableStateOf(false) }
 
     val anchor = LocalDate.ofEpochDay(anchorDay)
     val period = if (kind == PeriodKind.CUSTOM) {
@@ -142,10 +148,18 @@ fun ReportScreen(modifier: Modifier) {
         if (kind != PeriodKind.CUSTOM) anchorDay = minOf(anchorDay, today.toEpochDay())
     }
 
-    val report = remember(txs, categories, bills, period, today) { PeriodReport.build(period, txs, categories, bills, today, zone) }
+    val report = remember(txs, categories, bills, period, today, bank) { PeriodReport.build(period, txs, categories, bills, today, zone, bank) }
+    // Kế hoạch chỉ có nghĩa với trọn một tháng và mọi ngân hàng.
+    val plan = remember(txs, groups, categories, bills, period, today, bank) {
+        if (kind == PeriodKind.MONTH && bank == null && groups.isNotEmpty()) {
+            MonthPlan.build(YearMonth.from(period.from), txs, groups, categories, bills, today, zone)
+        } else {
+            null
+        }
+    }
     val split = remember(report) { MonthlyBills.split(report.txs) }
     val unpaid = remember(txs, bills, period, today) {
-        if (kind == PeriodKind.MONTH) MonthlyBills.statuses(bills, YearMonth.from(period.from).toIndex(), txs, today).filter { it.isOpen } else emptyList()
+        if (kind == PeriodKind.MONTH && bank == null) MonthlyBills.statuses(bills, YearMonth.from(period.from).toIndex(), txs, today).filter { it.isOpen } else emptyList()
     }
 
     /** Ghi file người dùng vừa chọn chỗ lưu; [body] chạy ở luồng nền. */
@@ -161,7 +175,7 @@ fun ReportScreen(modifier: Modifier) {
         }
     }
     val exportExcel = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(XLSX_MIME)) { uri ->
-        save(uri) { Xlsx.write(it, ReportWorkbook.sheets(report, zone)) }
+        save(uri) { Xlsx.write(it, ReportWorkbook.sheets(report, zone, plan)) }
     }
     val exportCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         save(uri) { it.write(Csv.export(report.txs, categories, bills, zone).toByteArray()) }
@@ -170,6 +184,7 @@ fun ReportScreen(modifier: Modifier) {
         save(uri) { it.write(Csv.export(c.dao.transactions(), c.dao.categories(), c.dao.bills(), zone).toByteArray()) }
     }
 
+    if (editingPlan) PlanEditorSheet(groups, categories, bills) { editingPlan = false }
     if (picking) {
         PeriodPicker(period, today, onDismiss = { picking = false }) { from, to ->
             if (kind == PeriodKind.CUSTOM) { customFrom = from.toEpochDay(); customTo = to.toEpochDay() } else anchorDay = from.toEpochDay()
@@ -192,7 +207,7 @@ fun ReportScreen(modifier: Modifier) {
         ) {
             Column(Modifier.weight(1f)) {
                 Text("Báo cáo chi tiêu", style = MaterialTheme.typography.headlineSmall)
-                Hint("Tiền đã chi vào những mục nào")
+                Hint(bank?.let { "Chỉ tiền ra vào ${it.label}" } ?: "Tính chung mọi ngân hàng")
             }
             PrivacyToggleButton()
         }
@@ -227,6 +242,9 @@ fun ReportScreen(modifier: Modifier) {
             }
         }
 
+        val banks = Bank.entries.filter { b -> b != Bank.OTHER || txs.any { it.bank == Bank.OTHER } }
+        Choices(listOf<Bank?>(null) + banks, bank, { it?.label ?: "Tất cả" }) { bank = it }
+
         // Kỳ đang xem: lùi, tiến, hoặc chạm để chọn ngày
         GlassCard(contentPadding = 6.dp, shape = RoundedCornerShape(18.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -246,39 +264,33 @@ fun ReportScreen(modifier: Modifier) {
             }
         }
 
-        HeroBannerCard {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Tổng chi", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.85f))
-                AmountText(report.expense, style = MaterialTheme.typography.displaySmall, color = Color.White, fontWeight = FontWeight.Bold)
-                report.expenseDeltaPercent?.let { delta ->
-                    val before = if (period.isOngoing(today)) "cùng kỳ trước" else "kỳ trước"
-                    Text(
-                        when {
-                            delta > 0 -> "Tăng $delta% so với $before (${displayVnd(report.previousExpense, hidden)})"
-                            delta < 0 -> "Giảm ${-delta}% so với $before (${displayVnd(report.previousExpense, hidden)})"
-                            else -> "Tương đương $before"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.85f),
-                    )
-                }
-                HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Tổng thu", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
-                        AmountText(report.income, prefix = if (report.income > 0) "+" else "", style = MaterialTheme.typography.titleMedium, color = Color(0xFF6EE7B7), fontWeight = FontWeight.Bold)
+        if (plan != null) {
+            PlanHero(plan, report.needsReview)
+            PlanCard(plan) { editingPlan = true }
+        } else {
+            HeroBannerCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Tổng chi", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.85f))
+                    AmountText(report.expense, style = MaterialTheme.typography.displaySmall, color = Color.White, fontWeight = FontWeight.Bold)
+                    changeFromBefore(report, today, hidden)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f)) }
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Tổng thu", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
+                            AmountText(report.income, prefix = if (report.income > 0) "+" else "", style = MaterialTheme.typography.titleMedium, color = Color(0xFF6EE7B7), fontWeight = FontWeight.Bold)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text("Chênh lệch", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
+                            AmountText(report.net, prefix = if (report.net > 0) "+" else "", style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
+                        }
                     }
-                    Column(Modifier.weight(1f)) {
-                        Text("Chênh lệch", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
-                        AmountText(report.net, prefix = if (report.net > 0) "+" else "", style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
+                    if (report.needsReview > 0) {
+                        Text(
+                            "Có ${report.needsReview} giao dịch chưa xác nhận, chưa tính vào tổng.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFDE68A),
+                        )
                     }
-                }
-                if (report.needsReview > 0) {
-                    Text(
-                        "Có ${report.needsReview} giao dịch chưa xác nhận, chưa tính vào tổng.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFFDE68A),
-                    )
                 }
             }
         }
@@ -289,9 +301,21 @@ fun ReportScreen(modifier: Modifier) {
             if (report.items.isEmpty()) {
                 Hint("Chưa có khoản chi nào trong kỳ này.", Modifier.padding(vertical = 16.dp))
             } else {
-                Hint("Chạm vào một mục để xem từng khoản.")
+                Hint(listOfNotNull(changeFromBefore(report, today, hidden).takeIf { plan != null }, "Chạm vào một mục để xem từng khoản.").joinToString(". "))
                 Spacer(Modifier.height(4.dp))
                 SpendSection(report, categories, hidden) { tx, categoryId -> c.scope.launch { c.ledger.setCategory(tx, categoryId) } }
+            }
+        }
+
+        // Từng ngân hàng
+        if (report.banks.isNotEmpty()) {
+            GlassCard {
+                Text(if (bank == null) "Theo ngân hàng" else "Tiền ra vào ${bank?.label}", style = MaterialTheme.typography.titleMedium)
+                if (bank == null) Hint("Chạm vào một ngân hàng để xem riêng.")
+                report.banks.forEachIndexed { i, flow ->
+                    if (i > 0) HorizontalDivider(color = palette.subtleDivider)
+                    BankFlowRow(flow, hidden, Modifier.clickable(enabled = bank == null, onClickLabel = "Xem riêng") { bank = flow.bank })
+                }
             }
         }
 
@@ -332,7 +356,7 @@ fun ReportScreen(modifier: Modifier) {
         }
 
         // Tách khoản định kỳ và chi linh hoạt
-        if (bills.isNotEmpty()) {
+        if (bills.isNotEmpty() && plan == null) {
             val totalSplit = (split.fixed + split.other).coerceAtLeast(1)
             val fixedPct = (split.fixed * 100 / totalSplit).toInt()
             val otherPct = if (split.fixed + split.other == 0L) 0 else 100 - fixedPct
@@ -422,22 +446,58 @@ fun ReportScreen(modifier: Modifier) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconSquircle(AppIcons.DocumentText, MaterialTheme.colorScheme.primary, size = 42.dp, iconSize = 20.dp)
                     Column(Modifier.weight(1f)) {
-                        Text("Xuất ${period.label.replaceFirstChar { it.lowercase() }}", style = MaterialTheme.typography.titleSmall)
-                        Hint("Excel gồm chi theo mục, theo thời gian và từng giao dịch. File xuất ra không mã hóa.")
+                        Text("Xuất ${report.title.replaceFirstChar { it.lowercase() }}", style = MaterialTheme.typography.titleSmall)
+                        Hint("Excel gồm ${if (plan != null) "cách chia tiền, " else ""}chi theo mục, theo thời gian và từng giao dịch. File xuất ra không mã hóa.")
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
-                        { AppLock.awaitingResult = true; exportExcel.launch("${period.fileName}.xlsx") },
+                        { AppLock.awaitingResult = true; exportExcel.launch("${report.fileName}.xlsx") },
                         Modifier.weight(1f), enabled = report.txs.isNotEmpty(), shape = RoundedCornerShape(12.dp),
                     ) { Text("Excel") }
                     FilledTonalButton(
-                        { AppLock.awaitingResult = true; exportCsv.launch("${period.fileName}.csv") },
+                        { AppLock.awaitingResult = true; exportCsv.launch("${report.fileName}.csv") },
                         Modifier.weight(1f), enabled = report.txs.isNotEmpty(), shape = RoundedCornerShape(12.dp),
                     ) { Text("CSV") }
                 }
                 if (report.txs.isEmpty()) Hint("Kỳ này chưa có giao dịch để xuất.")
                 TextButton({ AppLock.awaitingResult = true; exportAll.launch("so-chi-tieu-$today.csv") }) { Text("Xuất toàn bộ sổ (CSV)") }
+            }
+        }
+    }
+}
+
+private fun changeFromBefore(report: PeriodReport, today: LocalDate, hidden: Boolean): String? = report.expenseDeltaPercent?.let { delta ->
+    val before = if (report.period.isOngoing(today)) "cùng kỳ trước" else "kỳ trước"
+    when {
+        delta > 0 -> "Tăng $delta% so với $before (${displayVnd(report.previousExpense, hidden)})"
+        delta < 0 -> "Giảm ${-delta}% so với $before (${displayVnd(report.previousExpense, hidden)})"
+        else -> "Tương đương $before"
+    }
+}
+
+@Composable
+private fun BankFlowRow(flow: BankFlow, hidden: Boolean, modifier: Modifier) {
+    val palette = LocalPalette.current
+    Column(modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(flow.bank.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+            Text(
+                "${if (flow.net > 0) "+" else ""}${displayVnd(flow.net, hidden)}",
+                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+            )
+        }
+        listOf(
+            Triple("Thu", flow.income, "+"), Triple("Chi", flow.expense, "−"),
+            Triple("Nhận nội bộ", flow.transferIn, "+"), Triple("Chuyển nội bộ đi", flow.transferOut, "−"),
+            Triple("Gửi tiết kiệm", flow.savingsIn, "−"), Triple("Rút tiết kiệm", flow.savingsOut, "+"),
+        ).filter { it.second > 0 }.forEach { (label, amount, sign) ->
+            Row(Modifier.fillMaxWidth()) {
+                Hint(label, Modifier.weight(1f))
+                AmountText(
+                    amount, prefix = sign, style = MaterialTheme.typography.bodyMedium,
+                    color = when (label) { "Thu" -> palette.income; "Chi" -> palette.expense; else -> MaterialTheme.colorScheme.onSurfaceVariant },
+                )
             }
         }
     }

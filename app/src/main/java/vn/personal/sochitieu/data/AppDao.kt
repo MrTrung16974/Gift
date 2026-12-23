@@ -90,6 +90,17 @@ interface AppDao {
     @Query("UPDATE transactions SET billId = NULL, billMonth = NULL, billManual = 0 WHERE billId = :billId")
     suspend fun clearBill(billId: Long)
 
+    // Kế hoạch tháng
+    @Insert suspend fun insert(group: PlanGroupEntity): Long
+    @Upsert suspend fun upsert(group: PlanGroupEntity): Long
+    @Query("DELETE FROM plan_groups WHERE id = :id") suspend fun deletePlanGroup(id: Long)
+    @Query("SELECT * FROM plan_groups ORDER BY position, id") fun observePlanGroups(): Flow<List<PlanGroupEntity>>
+    @Query("SELECT * FROM plan_groups ORDER BY position, id") suspend fun planGroups(): List<PlanGroupEntity>
+    @Query("UPDATE categories SET planGroupId = NULL WHERE planGroupId = :groupId") suspend fun clearPlanGroupOnCategories(groupId: Long)
+    @Query("UPDATE monthly_bills SET planGroupId = NULL WHERE planGroupId = :groupId") suspend fun clearPlanGroupOnBills(groupId: Long)
+    @Query("UPDATE categories SET planGroupId = :groupId WHERE id IN (:ids)") suspend fun setCategoryPlanGroup(ids: List<Long>, groupId: Long)
+    @Query("UPDATE monthly_bills SET planGroupId = :groupId WHERE id IN (:ids)") suspend fun setBillPlanGroup(ids: List<Long>, groupId: Long)
+
     // Đối chiếu số dư
     @Insert suspend fun insert(check: BalanceCheckEntity)
     @Query("SELECT * FROM balance_checks ORDER BY checkedAt DESC, id DESC") fun observeBalanceChecks(): Flow<List<BalanceCheckEntity>>
@@ -125,6 +136,7 @@ interface AppDao {
     @Insert suspend fun insertReceipts(items: List<ReceiptEntity>)
     @Insert suspend fun insertBills(items: List<MonthlyBillEntity>)
     @Insert suspend fun insertBalanceChecks(items: List<BalanceCheckEntity>)
+    @Insert suspend fun insertPlanGroups(items: List<PlanGroupEntity>)
     @Insert suspend fun insertSources(items: List<BankSourceEntity>)
     @Query("DELETE FROM transactions") suspend fun clearTransactions()
     @Query("DELETE FROM rejected_pairs") suspend fun clearRejected()
@@ -135,4 +147,5 @@ interface AppDao {
     @Query("DELETE FROM budgets") suspend fun clearBudgets()
     @Query("DELETE FROM monthly_bills") suspend fun clearBills()
     @Query("DELETE FROM balance_checks") suspend fun clearBalanceChecks()
+    @Query("DELETE FROM plan_groups") suspend fun clearPlanGroups()
 }

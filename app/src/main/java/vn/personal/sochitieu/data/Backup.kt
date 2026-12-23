@@ -30,8 +30,10 @@ data class BackupData(
     val bills: List<MonthlyBillEntity> = emptyList(),
     /** Có từ phiên bản 3. */
     val balanceChecks: List<BalanceCheckEntity> = emptyList(),
+    /** Có từ phiên bản 7. */
+    val planGroups: List<PlanGroupEntity> = emptyList(),
 ) {
-    companion object { const val VERSION = 6 }
+    companion object { const val VERSION = 7 }
 }
 
 class Backup(private val context: Context, private val db: AppDatabase, private val receipts: ReceiptStore) {
@@ -45,6 +47,7 @@ class Backup(private val context: Context, private val db: AppDatabase, private 
                     transactions = dao.transactions(), rejectedPairs = dao.rejectedPairs(), ownAccounts = dao.ownAccounts(),
                     categories = dao.categories(), rules = dao.rules(), budgets = dao.budgets(),
                     receipts = dao.receipts(), sources = dao.sources(), bills = dao.bills(), balanceChecks = dao.balanceChecks(),
+                    planGroups = dao.planGroups(),
                 )
             }
             ZipOutputStream(zip.outputStream()).use { out ->
@@ -93,9 +96,11 @@ class Backup(private val context: Context, private val db: AppDatabase, private 
         // Xóa bảng cha sẽ kéo theo receipts và category_rules.
         dao.clearTransactions(); dao.clearRejected(); dao.clearOwnAccounts(); dao.clearBudgets()
         dao.clearCategories(); dao.clearAlertState(); dao.clearSources(); dao.clearBills(); dao.clearBalanceChecks()
+        dao.clearPlanGroups()
         dao.insertCategories(d.categories); dao.insertRules(d.rules); dao.insertBudgets(d.budgets)
         dao.insertTransactions(d.transactions); dao.insertReceipts(d.receipts); dao.insertRejected(d.rejectedPairs)
         dao.insertOwnAccounts(d.ownAccounts); dao.insertSources(d.sources); dao.insertBills(d.bills); dao.insertBalanceChecks(d.balanceChecks)
+        dao.insertPlanGroups(d.planGroups)
     }
 
     private inline fun <T> withTemp(block: (File) -> T): T {

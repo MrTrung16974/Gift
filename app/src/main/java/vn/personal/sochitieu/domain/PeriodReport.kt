@@ -85,6 +85,21 @@ data class SpendItem(
 /** Một cột của biểu đồ: một ngày, một tháng hoặc một năm. */
 data class Bucket(val label: String, val title: String, val income: Long, val expense: Long)
 
+/** Tiền ra vào một ngân hàng trong kỳ. */
+data class BankFlow(
+    val bank: Bank,
+    val income: Long,
+    val expense: Long,
+    val transferIn: Long,
+    /** Chưa gồm phí, vì phí đã nằm trong [expense]. */
+    val transferOut: Long,
+    val savingsIn: Long,
+    val savingsOut: Long,
+) {
+    /** Tiền trong tài khoản tăng hay giảm bao nhiêu trong kỳ. */
+    val net get() = income - expense + transferIn - transferOut - savingsIn + savingsOut
+}
+
 data class PeriodReport(
     val period: ReportPeriod,
     val income: Long,
@@ -100,8 +115,14 @@ data class PeriodReport(
     val needsReview: Int,
     /** Mọi giao dịch trong kỳ, cũ nhất trước. */
     val txs: List<TransactionEntity>,
+    /** Ngân hàng đang xem riêng; null = tất cả. */
+    val bank: Bank? = null,
+    /** Từng ngân hàng có giao dịch trong kỳ. */
+    val banks: List<BankFlow> = emptyList(),
 ) {
     val net get() = income - expense
+    val fileName get() = period.fileName + if (bank == null) "" else "-${bank.name.lowercase()}"
+    val title get() = period.label + if (bank == null) "" else " · ${bank.label}"
     val savingsIn get() = savings.filter { it.direction == Direction.OUT }.sumOf { it.amount }
     val savingsOut get() = savings.filter { it.direction == Direction.IN }.sumOf { it.amount }
     val expenseDeltaPercent: Int? get() = percentChange(expense, previousExpense)
@@ -110,9 +131,10 @@ data class PeriodReport(
         fun percentChange(now: Long, before: Long): Int? = if (before > 0) ((now - before) * 100 / before).toInt() else null
 
         fun build(
-            period: ReportPeriod, all: List<TransactionEntity>, categories: List<CategoryEntity>, bills: List<MonthlyBillEntity>,
-            today: LocalDate, zone: ZoneId,
+            period: ReportPeriod, everything: List<TransactionEntity>, categories: List<CategoryEntity>, bills: List<MonthlyBillEntity>,
+            today: LocalDate, zone: ZoneId, bank: Bank? = null,
         ): PeriodReport {
+            val all = if (bank == null) everything else everything.filter { it.bank == bank }
             val range = period.range(zone)
             val txs = all.filter { it.occurredAt in range }.sortedBy { it.occurredAt }
             val previousPeriod = period.previous(today).copy(kind = PeriodKind.CUSTOM)
@@ -126,10 +148,27 @@ data class PeriodReport(
                 previousExpense = previous.sumOf(BudgetCalculator::spentOf),
                 items = spending(txs, previous, categories, bills),
                 buckets = buckets(period, all, zone),
-                transfers = ReportBuilder.transfersIn(txs, all),
+                transfers = ReportBuilder.transfersIn(txs, everything),
                 savings = txs.filter { it.type == TxType.SAVING && !it.needsReview }.reversed(),
                 needsReview = txs.count { it.needsReview },
                 txs = txs,
+                bank = bank,
+                banks = bankFlows(txs),
+            )
+        }
+
+        fun bankFlows(txs: List<TransactionEntity>): List<BankFlow> = Bank.entries.mapNotNull { bank ->
+            val own = txs.filter { it.bank == bank && !it.needsReview }
+            if (own.isEmpty()) return@mapNotNull null
+            fun sum(type: TxType, direction: Direction) = own.filter { it.type == type && it.direction == direction }.sumOf { it.amount - it.feeAmount }
+            BankFlow(
+                bank = bank,
+                income = own.sumOf(ReportBuilder::incomeOf),
+                expense = own.sumOf(BudgetCalculator::spentOf),
+                transferIn = sum(TxType.TRANSFER, Direction.IN),
+                transferOut = sum(TxType.TRANSFER, Direction.OUT),
+                savingsIn = sum(TxType.SAVING, Direction.OUT),
+                savingsOut = sum(TxType.SAVING, Direction.IN),
             )
         }
 

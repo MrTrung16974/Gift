@@ -58,6 +58,22 @@ data class MonthlyBillEntity(
     val startMonth: Int,
     /** Tháng cuối còn phải đóng; null = chưa ngừng. */
     val endMonth: Int? = null,
+    /** Nhóm trong kế hoạch tháng; null = theo danh mục, không có nữa thì là chi phí cố định riêng. */
+    val planGroupId: Long? = null,
+)
+
+/** Một khoản khi chia tiền thu vào hàng tháng: số tiền cố định, hoặc tỷ lệ của phần còn lại. */
+@Serializable
+@Entity(tableName = "plan_groups")
+data class PlanGroupEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val percent: Int = 0,
+    /** Khác null thì được trừ trước, không chia theo tỷ lệ. */
+    val fixedAmount: Long? = null,
+    /** Nhóm nhận các khoản gửi tiết kiệm. */
+    val isSavings: Boolean = false,
+    val position: Int = 0,
 )
 
 @Entity(tableName = "raw_notifications", indices = [Index("postedAt"), Index("dedupKey", unique = true)])
@@ -94,6 +110,8 @@ data class CategoryEntity(
     val name: String,
     /** Khoản thuộc nhóm này được liệt kê ở mục hóa đơn của báo cáo. */
     val isBill: Boolean = false,
+    /** Nhóm trong kế hoạch tháng. */
+    val planGroupId: Long? = null,
 )
 
 @Serializable

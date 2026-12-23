@@ -1,0 +1,170 @@
+package vn.personal.sochitieu.domain
+
+import vn.personal.sochitieu.data.CategoryEntity
+import vn.personal.sochitieu.data.MonthlyBillEntity
+import vn.personal.sochitieu.data.PlanGroupEntity
+import vn.personal.sochitieu.data.TransactionEntity
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+
+/** Một khoản trong kế hoạch tháng. */
+data class PlanLine(
+    val group: PlanGroupEntity,
+    /** Số tiền được chia: số cố định, hoặc phần theo tỷ lệ. */
+    val planned: Long,
+    val used: Long,
+    /** Khoản định kỳ thuộc nhóm này còn phải đóng trong tháng. */
+    val due: Long,
+) {
+    val isFixed get() = group.fixedAmount != null
+    val remaining get() = planned - used - due
+}
+
+/**
+ * Tiền thu vào trong tháng, trừ chi phí cố định, rồi chia phần còn lại theo tỷ lệ.
+ * Tính trên mọi ngân hàng, vì tiền thường vào một nơi và chi ở nơi khác.
+ */
+data class MonthPlan(
+    val month: YearMonth,
+    val income: Long,
+    val lines: List<PlanLine>,
+    /** Khoản định kỳ không thuộc nhóm nào: cũng là chi phí cố định. */
+    val otherBillsPaid: Long,
+    val otherBillsDue: Long,
+    /** Tiền đã chi nhưng mục của nó chưa được xếp vào nhóm nào. */
+    val unassigned: Long,
+) {
+    val otherBills get() = otherBillsPaid + otherBillsDue
+    val fixedCost get() = lines.filter { it.isFixed }.sumOf(::fixedCostOf) + otherBills
+    val fixedPaid get() = lines.filter { it.isFixed }.sumOf { it.used } + otherBillsPaid
+
+    /** Phần để chia theo tỷ lệ; âm khi thu chưa đủ chi phí cố định. */
+    val pool get() = income - fixedCost
+    val flexibleUsed get() = lines.filterNot { it.isFixed }.sumOf { it.used } + unassigned
+    val flexibleDue get() = lines.filterNot { it.isFixed }.sumOf { it.due }
+
+    /** Còn được dùng, sau khi đã giữ chỗ cho mọi khoản cố định và khoản sắp phải đóng. */
+    val left get() = pool - flexibleUsed - flexibleDue
+
+    fun percentOfIncome(amount: Long): Double? = if (income > 0) amount.toDouble() / income else null
+
+    companion object {
+        private const val ROUND = 1_000L
+
+        /** Đóng ít hơn vẫn giữ đủ số cố định; đóng nhiều hơn thì tính số thật. */
+        private fun fixedCostOf(line: PlanLine) = maxOf(line.planned, line.used + line.due)
+
+        /** Tỷ lệ tính trên phần còn lại sau chi phí cố định, tự quy về 100% nên luôn chia vừa hết. */
+        fun share(pool: Long, percents: List<Int>): List<Long> {
+            val total = percents.sum()
+            if (pool <= 0 || total <= 0) return percents.map { 0L }
+            var percentSoFar = 0
+            var givenSoFar = 0L
+            return percents.map { p ->
+                percentSoFar += p
+                val upTo = if (percentSoFar == total) pool else pool * percentSoFar / total / ROUND * ROUND
+                (upTo - givenSoFar).also { givenSoFar = upTo }
+            }
+        }
+
+        fun build(
+            month: YearMonth, all: List<TransactionEntity>, groups: List<PlanGroupEntity>,
+            categories: List<CategoryEntity>, bills: List<MonthlyBillEntity>, today: LocalDate, zone: ZoneId,
+        ): MonthPlan {
+            val range = rangeOf(month.atDay(1), month.plusMonths(1).atDay(1), zone)
+            val txs = all.filter { it.occurredAt in range }
+            val groupIds = groups.map { it.id }.toSet()
+            val groupOfCategory = categories.associate { c -> c.id to c.planGroupId?.takeIf { it in groupIds } }
+            val billById = bills.associateBy { it.id }
+            fun groupOf(bill: MonthlyBillEntity) = bill.planGroupId?.takeIf { it in groupIds } ?: groupOfCategory[bill.categoryId]
+            val savingsGroup = groups.find { it.isSavings }?.id
+            val feeGroup = guessGroup("Khác", groups)?.id
+
+            val used = mutableMapOf<Long, Long>()
+            var billsPaid = 0L
+            var unassigned = 0L
+            var netSaving = 0L
+            txs.filterNot { it.needsReview }.forEach { tx ->
+                val amount = if (tx.type == TxType.SAVING) tx.amount else BudgetCalculator.spentOf(tx)
+                if (amount == 0L) return@forEach
+                val bill = if (MonthlyBills.isPayment(tx)) billById[tx.billId] else null
+                val group = when {
+                    bill != null -> groupOf(bill)
+                    tx.type == TxType.SAVING -> { netSaving += if (tx.direction == Direction.OUT) amount else -amount; return@forEach }
+                    tx.type == TxType.TRANSFER -> feeGroup
+                    else -> groupOfCategory[tx.categoryId]
+                }
+                if (group != null) used.merge(group, amount, Long::plus)
+                else if (bill != null) billsPaid += amount
+                else unassigned += amount
+            }
+            // Rút sổ gửi từ tháng trước không được tính thành "đã dùng" số âm.
+            val saved = netSaving.coerceAtLeast(0)
+            if (savingsGroup != null) used.merge(savingsGroup, saved, Long::plus) else unassigned += saved
+
+            // Tháng đã qua thì chỉ còn số thật, không giữ chỗ nữa.
+            val open = if (month < YearMonth.from(today)) emptyList()
+            else MonthlyBills.statuses(bills, month.toIndex(), all, today).filter { it.state != BillState.PAID }
+            val due = open.groupBy { groupOf(it.bill) }.mapValues { (_, list) -> list.sumOf { it.bill.expectedAmount } }
+
+            val draft = MonthPlan(
+                month = month,
+                income = txs.sumOf(ReportBuilder::incomeOf),
+                lines = groups.sortedWith(compareBy({ it.position }, { it.id }))
+                    .map { PlanLine(it, it.fixedAmount ?: 0, used[it.id] ?: 0, due[it.id] ?: 0) },
+                otherBillsPaid = billsPaid,
+                otherBillsDue = due[null] ?: 0,
+                unassigned = unassigned,
+            )
+            val shares = share(draft.pool, draft.lines.map { if (it.isFixed) 0 else it.group.percent })
+            return draft.copy(lines = draft.lines.mapIndexed { i, line -> if (line.isFixed) line else line.copy(planned = shares[i]) })
+        }
+
+        /** Bảng phân chia người dùng đưa ra; Nhà là số tiền cố định, còn lại theo tỷ lệ. */
+        val DEFAULTS = listOf(
+            PlanGroupEntity(name = "Nhà", fixedAmount = 10_000_000),
+            PlanGroupEntity(name = "Thực phẩm", percent = 9),
+            PlanGroupEntity(name = "Đi lại", percent = 1),
+            PlanGroupEntity(name = "Giải trí cố định", percent = 3),
+            PlanGroupEntity(name = "Tiết kiệm", percent = 21, isSavings = true),
+            PlanGroupEntity(name = "Quỹ ngắn hạn", percent = 10),
+            PlanGroupEntity(name = "Đầu tư", percent = 11),
+            PlanGroupEntity(name = "Tiêu dùng", percent = 10),
+            PlanGroupEntity(name = "Khác"),
+            PlanGroupEntity(name = "Cho nợ"),
+            PlanGroupEntity(name = "Trả nợ"),
+        ).mapIndexed { i, g -> g.copy(position = i) }
+
+        /** Danh mục cần có thêm để xếp được giao dịch vào các nhóm trên, kèm từ khóa tự nhận diện. */
+        val EXTRA_CATEGORIES = listOf(
+            "Quỹ ngắn hạn" to emptyList(),
+            "Đầu tư" to listOf("DAU TU", "CHUNG KHOAN"),
+            "Cho nợ" to listOf("CHO VAY", "CHO NO"),
+            "Trả nợ" to listOf("TRA NO", "TRA GOP"),
+        )
+
+        // Thứ tự có ý nghĩa: "cho vay" phải xét trước "vay", "điện thoại" trước "điện".
+        private val HINTS = listOf(
+            "CHO NO" to listOf("CHO NO", "CHO VAY"),
+            "TRA NO" to listOf("TRA NO", "TRA GOP", "KHOAN VAY", "VAY", "THE TIN DUNG"),
+            "DAU TU" to listOf("DAU TU", "CHUNG KHOAN", "CO PHIEU"),
+            "TIET KIEM" to listOf("TIET KIEM", "TICH KIEM"),
+            "QUY NGAN HAN" to listOf("QUY"),
+            "TIEU DUNG" to listOf("DIEN THOAI", "MUA SAM", "SUC KHOE", "TIEU DUNG"),
+            "GIAI TRI CO DINH" to listOf("GIAI TRI", "NETFLIX", "SPOTIFY", "YOUTUBE", "ICLOUD"),
+            "DI LAI" to listOf("DI CHUYEN", "DI LAI", "XANG", "GUI XE"),
+            "THUC PHAM" to listOf("AN UONG", "THUC PHAM", "TIEN AN", "DI CHO"),
+            "NHA" to listOf("NHA", "THUE PHONG", "TIEN PHONG", "CHUNG CU", "DIEN", "NUOC", "INTERNET", "WIFI", "HOA DON"),
+            "KHAC" to listOf("KHAC"),
+        )
+
+        /** Đoán nhóm theo tên danh mục hoặc khoản định kỳ; không chắc thì để trống. */
+        fun guessGroup(name: String, groups: List<PlanGroupEntity>): PlanGroupEntity? {
+            val folded = name.foldVietnamese()
+            groups.find { it.name.foldVietnamese() == folded }?.let { return it }
+            val target = HINTS.firstOrNull { (_, words) -> words.any { containsWord(folded, it) } }?.first ?: return null
+            return groups.find { it.name.foldVietnamese() == target }
+        }
+    }
+}

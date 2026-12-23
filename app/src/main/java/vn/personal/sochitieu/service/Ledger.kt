@@ -27,6 +27,9 @@ import vn.personal.sochitieu.domain.MonthlyBills
 import vn.personal.sochitieu.domain.Savings
 import vn.personal.sochitieu.domain.TransferMatcher
 import vn.personal.sochitieu.domain.TransferState
+import vn.personal.sochitieu.domain.MonthPlan
+import vn.personal.sochitieu.domain.foldVietnamese
+import vn.personal.sochitieu.data.PlanGroupEntity
 import vn.personal.sochitieu.domain.TxType
 import vn.personal.sochitieu.domain.defaultType
 import vn.personal.sochitieu.domain.parser.GenericParser
@@ -65,7 +68,46 @@ class Ledger(
                     d.keywords.forEach { dao.insert(CategoryRuleEntity(keyword = it, categoryId = id)) }
                 }
             }
+            seedPlan()
         }
+    }
+
+    /** Tạo kế hoạch tháng lần đầu và xếp sẵn danh mục, khoản định kỳ vào nhóm; người dùng sửa lại được. */
+    private suspend fun seedPlan() {
+        if (dao.planGroups().isNotEmpty()) return
+        MonthPlan.DEFAULTS.forEach { dao.insert(it) }
+        val groups = dao.planGroups()
+        val names = dao.categories().map { it.name.foldVietnamese() }.toSet()
+        MonthPlan.EXTRA_CATEGORIES.filter { (name, _) -> name.foldVietnamese() !in names }.forEach { (name, keywords) ->
+            val id = dao.insert(CategoryEntity(name = name))
+            keywords.forEach { dao.insert(CategoryRuleEntity(keyword = it, categoryId = id)) }
+        }
+        dao.categories().filter { it.planGroupId == null }.forEach { c ->
+            MonthPlan.guessGroup(c.name, groups)?.let { dao.setCategoryPlanGroup(listOf(c.id), it.id) }
+        }
+        dao.bills().filter { it.planGroupId == null }.forEach { b ->
+            MonthPlan.guessGroup(b.name, groups)?.let { dao.setBillPlanGroup(listOf(b.id), it.id) }
+        }
+    }
+
+    /** Lưu một khoản của kế hoạch cùng các danh mục và khoản định kỳ thuộc về nó. */
+    suspend fun savePlanGroup(group: PlanGroupEntity, categoryIds: Set<Long>, billIds: Set<Long>) = change {
+        val id = if (group.id == 0L) {
+            dao.insert(group.copy(position = (dao.planGroups().maxOfOrNull { it.position } ?: -1) + 1))
+        } else {
+            dao.upsert(group)
+            group.id
+        }
+        dao.clearPlanGroupOnCategories(id)
+        dao.clearPlanGroupOnBills(id)
+        dao.setCategoryPlanGroup(categoryIds.toList(), id)
+        dao.setBillPlanGroup(billIds.toList(), id)
+    }
+
+    suspend fun deletePlanGroup(id: Long) = change {
+        dao.clearPlanGroupOnCategories(id)
+        dao.clearPlanGroupOnBills(id)
+        dao.deletePlanGroup(id)
     }
 
     suspend fun ingest(raw: RawNotificationEntity) {
@@ -301,7 +343,8 @@ class Ledger(
 
     /** Lưu khoản hàng tháng rồi dò lại các giao dịch đã có; lựa chọn tay của người dùng được giữ nguyên. */
     suspend fun saveBill(bill: MonthlyBillEntity) = change {
-        val newId = dao.upsert(bill)
+        val group = if (bill.id == 0L && bill.categoryId == null) MonthPlan.guessGroup(bill.name, dao.planGroups())?.id else bill.planGroupId
+        val newId = dao.upsert(bill.copy(planGroupId = group))
         val id = if (bill.id == 0L) newId else bill.id
         dao.clearAutoBill(id)
         val bills = dao.bills()
