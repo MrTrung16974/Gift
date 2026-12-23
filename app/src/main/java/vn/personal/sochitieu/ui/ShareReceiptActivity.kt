@@ -259,7 +259,11 @@ private fun Form(r: Reading.Done, bank: Bank?, onBank: (Bank) -> Unit, onClose: 
             save {
                 val tx = c.ledger.addFromReceipt(bank!!, value, at, content.trim().ifEmpty { "Chuyển khoản" }, categoryId, draft.fullText)
                 c.settings.lastReceiptBank = bank
-                tx.id to if (tx.type == TxType.TRANSFER) "Đã ghi và ghép là chuyển nội bộ." else "Đã ghi khoản chi ${formatVnd(value)}."
+                tx.id to when (tx.type) {
+                    TxType.TRANSFER -> "Đã ghi và ghép là chuyển nội bộ."
+                    TxType.SAVING -> "Đã ghi là gửi tiết kiệm ${formatVnd(value)}."
+                    else -> "Đã ghi khoản chi ${formatVnd(value)}."
+                }
             }
         },
         enabled = ready, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp),

@@ -19,7 +19,7 @@ object Csv {
                 t.id.toString(),
                 FORMAT.format(Instant.ofEpochMilli(t.occurredAt).atZone(zone)),
                 t.bank.label,
-                when (t.type) { TxType.INCOME -> "Thu"; TxType.EXPENSE -> "Chi"; TxType.TRANSFER -> "Chuyển nội bộ" },
+                t.typeLabel(),
                 if (t.direction == Direction.IN) "Vào" else "Ra",
                 t.amount.toString(), t.feeAmount.toString(), t.balance?.toString().orEmpty(),
                 t.categoryId?.let(names::get).orEmpty(), t.content,

@@ -35,6 +35,9 @@ Lời nhắc quá hạn và sắp đến hạn (3 ngày) nằm trong thông báo
 - **Chia sẻ biên lai:** chia sẻ ảnh biên lai tới "Ghi biên lai vào Sổ Chi Tiêu". ML Kit (mô hình nằm sẵn trong APK) đọc chữ trên máy,
   `ReceiptParser` tìm số tiền, người nhận, nội dung và giờ theo nhãn. Thông báo của cùng giao dịch đến sau trong 5 phút được gộp vào.
   Manifest gỡ các thành phần gửi số liệu của ML Kit.
+- **Báo cáo:** theo ngày, tuần (từ thứ Hai), tháng, năm hoặc khoảng tùy chọn; xuất Excel (`Xlsx.kt`, không dùng thư viện) hoặc CSV đúng kỳ đang xem.
+- **Tiết kiệm:** loại `SAVING` riêng, không tính vào thu, chi, hạn mức. Nhận theo nội dung (`Savings.kt`) hoặc bật tay; tiền lãi vẫn là thu.
+- **Tiền vào** không cần xác nhận; chỉ khoản chi đọc bằng bộ đọc chung mới phải xem lại.
 - **Zalo:** `ChatSender` chỉ nhận tin có người gửi là ngân hàng; tin khác không được lưu. Cùng giao dịch báo qua hai app chỉ ghi một lần.
 - **Đối chiếu số tài khoản:** cặp cùng số tiền và giờ không được tự ghép nếu thông báo ghi rõ tài khoản bên kia không phải của mình.
 - **Tài khoản của tôi:** thông báo có số tài khoản của mình ở ngân hàng khác được ghi là chuyển nội bộ; vế còn thiếu do app tự tạo

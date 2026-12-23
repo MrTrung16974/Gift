@@ -1,0 +1,195 @@
+package vn.personal.sochitieu.domain
+
+import vn.personal.sochitieu.data.CategoryEntity
+import vn.personal.sochitieu.data.MonthlyBillEntity
+import vn.personal.sochitieu.data.TransactionEntity
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import java.time.temporal.TemporalAdjusters
+
+enum class PeriodKind(val label: String) { DAY("Ngày"), WEEK("Tuần"), MONTH("Tháng"), YEAR("Năm"), CUSTOM("Tùy chọn") }
+
+/** Kỳ báo cáo, gồm cả ngày đầu và ngày cuối. */
+data class ReportPeriod(val kind: PeriodKind, val from: LocalDate, val to: LocalDate) {
+    val days: Long get() = ChronoUnit.DAYS.between(from, to) + 1
+
+    operator fun contains(date: LocalDate) = date in from..to
+
+    fun range(zone: ZoneId): TimeRange = rangeOf(from, to.plusDays(1), zone)
+
+    val label: String get() = when (kind) {
+        PeriodKind.DAY -> "Ngày ${full(from)}"
+        PeriodKind.WEEK -> "Tuần ${short(from)} – ${full(to)}"
+        PeriodKind.MONTH -> "Tháng ${from.monthValue}/${from.year}"
+        PeriodKind.YEAR -> "Năm ${from.year}"
+        PeriodKind.CUSTOM -> if (from == to) full(from) else "${if (from.year == to.year) short(from) else full(from)} – ${full(to)}"
+    }
+
+    val fileName: String get() = "bao-cao-" + when (kind) {
+        PeriodKind.DAY -> "ngay-$from"
+        PeriodKind.WEEK -> "tuan-$from"
+        PeriodKind.MONTH -> "thang-${YearMonth.from(from)}"
+        PeriodKind.YEAR -> "nam-${from.year}"
+        PeriodKind.CUSTOM -> "$from-den-$to"
+    }
+
+    /** Kỳ trước để so sánh. Kỳ hiện tại chưa hết thì chỉ lấy đúng số ngày đã qua, nếu không lúc nào cũng thấy "giảm". */
+    fun previous(today: LocalDate): ReportPeriod {
+        val start = when (kind) {
+            PeriodKind.DAY -> from.minusDays(1)
+            PeriodKind.WEEK -> from.minusWeeks(1)
+            PeriodKind.MONTH -> from.minusMonths(1)
+            PeriodKind.YEAR -> from.minusYears(1)
+            PeriodKind.CUSTOM -> from.minusDays(days)
+        }
+        val lastDay = from.minusDays(1)
+        val end = if (isOngoing(today)) minOf(start.plusDays(ChronoUnit.DAYS.between(from, today)), lastDay) else lastDay
+        return ReportPeriod(kind, start, end)
+    }
+
+    fun isOngoing(today: LocalDate) = today in from..to && today < to
+
+    companion object {
+        fun of(kind: PeriodKind, date: LocalDate): ReportPeriod = when (kind) {
+            PeriodKind.DAY, PeriodKind.CUSTOM -> ReportPeriod(kind, date, date)
+            PeriodKind.WEEK -> date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).let { ReportPeriod(kind, it, it.plusDays(6)) }
+            PeriodKind.MONTH -> ReportPeriod(kind, date.withDayOfMonth(1), date.with(TemporalAdjusters.lastDayOfMonth()))
+            PeriodKind.YEAR -> ReportPeriod(kind, date.withDayOfYear(1), date.with(TemporalAdjusters.lastDayOfYear()))
+        }
+
+        private fun short(d: LocalDate) = "${d.dayOfMonth}/${d.monthValue}"
+        private fun full(d: LocalDate) = "${short(d)}/${d.year}"
+    }
+}
+
+/** Một mục chi: danh mục, khoản định kỳ chưa có danh mục, phí chuyển khoản, hoặc chưa phân loại. */
+data class SpendItem(
+    val key: String,
+    val name: String,
+    val isBill: Boolean,
+    val amount: Long,
+    val previous: Long,
+    val txs: List<TransactionEntity>,
+) {
+    val isUncategorized get() = key == NONE
+
+    companion object {
+        const val NONE = "none"
+        const val FEE = "fee"
+    }
+}
+
+/** Một cột của biểu đồ: một ngày, một tháng hoặc một năm. */
+data class Bucket(val label: String, val title: String, val income: Long, val expense: Long)
+
+data class PeriodReport(
+    val period: ReportPeriod,
+    val income: Long,
+    val expense: Long,
+    /** Khoảng ngày của kỳ trước và tổng chi trong đó, để so sánh. */
+    val previous: ReportPeriod,
+    val previousExpense: Long,
+    val items: List<SpendItem>,
+    val buckets: List<Bucket>,
+    val transfers: List<TransferPair>,
+    /** Gửi và rút tiết kiệm, mới nhất trước. */
+    val savings: List<TransactionEntity>,
+    val needsReview: Int,
+    /** Mọi giao dịch trong kỳ, cũ nhất trước. */
+    val txs: List<TransactionEntity>,
+) {
+    val net get() = income - expense
+    val savingsIn get() = savings.filter { it.direction == Direction.OUT }.sumOf { it.amount }
+    val savingsOut get() = savings.filter { it.direction == Direction.IN }.sumOf { it.amount }
+    val expenseDeltaPercent: Int? get() = percentChange(expense, previousExpense)
+
+    companion object {
+        fun percentChange(now: Long, before: Long): Int? = if (before > 0) ((now - before) * 100 / before).toInt() else null
+
+        fun build(
+            period: ReportPeriod, all: List<TransactionEntity>, categories: List<CategoryEntity>, bills: List<MonthlyBillEntity>,
+            today: LocalDate, zone: ZoneId,
+        ): PeriodReport {
+            val range = period.range(zone)
+            val txs = all.filter { it.occurredAt in range }.sortedBy { it.occurredAt }
+            val previousPeriod = period.previous(today).copy(kind = PeriodKind.CUSTOM)
+            val previousRange = previousPeriod.range(zone)
+            val previous = all.filter { it.occurredAt in previousRange }
+            return PeriodReport(
+                period = period,
+                income = txs.sumOf(ReportBuilder::incomeOf),
+                expense = txs.sumOf(BudgetCalculator::spentOf),
+                previous = previousPeriod,
+                previousExpense = previous.sumOf(BudgetCalculator::spentOf),
+                items = spending(txs, previous, categories, bills),
+                buckets = buckets(period, all, zone),
+                transfers = ReportBuilder.transfersIn(txs, all),
+                savings = txs.filter { it.type == TxType.SAVING && !it.needsReview }.reversed(),
+                needsReview = txs.count { it.needsReview },
+                txs = txs,
+            )
+        }
+
+        /** Tiền chi vào từng mục, lớn nhất trước. Tổng các mục luôn bằng tổng chi. */
+        fun spending(
+            txs: List<TransactionEntity>, previous: List<TransactionEntity>, categories: List<CategoryEntity>, bills: List<MonthlyBillEntity>,
+        ): List<SpendItem> {
+            val categoryById = categories.associateBy { it.id }
+            val billById = bills.associateBy { it.id }
+            fun keyOf(t: TransactionEntity) = when {
+                t.type == TxType.TRANSFER -> SpendItem.FEE
+                t.categoryId in categoryById -> "c${t.categoryId}"
+                t.billId in billById -> "b${t.billId}"
+                else -> SpendItem.NONE
+            }
+            val before = previous.groupBy(::keyOf).mapValues { (_, list) -> list.sumOf(BudgetCalculator::spentOf) }
+            return txs.filter { BudgetCalculator.spentOf(it) > 0 }.groupBy(::keyOf).map { (key, list) ->
+                val first = list.first()
+                val category = categoryById[first.categoryId]
+                SpendItem(
+                    key = key,
+                    name = when (key) {
+                        SpendItem.FEE -> "Phí chuyển khoản"
+                        SpendItem.NONE -> "Chưa phân loại"
+                        else -> category?.name ?: billById.getValue(first.billId!!).name
+                    },
+                    isBill = if (category != null) category.isBill else key.startsWith("b"),
+                    amount = list.sumOf(BudgetCalculator::spentOf),
+                    previous = before[key] ?: 0,
+                    txs = list.sortedByDescending { it.occurredAt },
+                )
+            }.sortedByDescending { it.amount }
+        }
+
+        /** Xem một ngày thì vẽ 7 ngày gần nhất; kỳ dài thì gộp theo tháng hoặc năm để cột còn đọc được. */
+        fun buckets(period: ReportPeriod, all: List<TransactionEntity>, zone: ZoneId): List<Bucket> {
+            val from = if (period.kind == PeriodKind.DAY) period.to.minusDays(6) else period.from
+            val days = ChronoUnit.DAYS.between(from, period.to) + 1
+            val step: (LocalDate) -> LocalDate
+            val name: (LocalDate) -> Pair<String, String>
+            when {
+                days <= 31 -> {
+                    step = { it.plusDays(1) }
+                    name = { "${it.dayOfMonth}/${it.monthValue}" to "Ngày ${it.dayOfMonth}/${it.monthValue}" }
+                }
+                days <= 731 -> {
+                    step = { it.withDayOfMonth(1).plusMonths(1) }
+                    name = { "T${it.monthValue}" to "Tháng ${it.monthValue}/${it.year}" }
+                }
+                else -> {
+                    step = { it.withDayOfYear(1).plusYears(1) }
+                    name = { "${it.year}" to "Năm ${it.year}" }
+                }
+            }
+            return generateSequence(from) { step(it).takeIf { next -> next <= period.to } }.map { start ->
+                val range = rangeOf(start, minOf(step(start), period.to.plusDays(1)), zone)
+                val txs = all.filter { it.occurredAt in range }
+                val (label, title) = name(start)
+                Bucket(label, title, txs.sumOf(ReportBuilder::incomeOf), txs.sumOf(BudgetCalculator::spentOf))
+            }.toList()
+        }
+    }
+}

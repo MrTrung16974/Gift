@@ -1,0 +1,98 @@
+package vn.personal.sochitieu
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import vn.personal.sochitieu.data.CategoryEntity
+import vn.personal.sochitieu.domain.Direction
+import vn.personal.sochitieu.domain.PeriodKind
+import vn.personal.sochitieu.domain.PeriodReport
+import vn.personal.sochitieu.domain.ReportPeriod
+import vn.personal.sochitieu.domain.ReportWorkbook
+import vn.personal.sochitieu.domain.Savings
+import vn.personal.sochitieu.domain.TxType
+import vn.personal.sochitieu.domain.Xlsx
+import java.io.File
+import java.time.LocalDate
+
+class PeriodReportTest {
+    private val today = LocalDate.of(2026, 12, 23)
+    private fun period(kind: PeriodKind, date: LocalDate = today) = ReportPeriod.of(kind, date)
+    private fun ReportPeriod.span() = "$from..$to"
+
+    @Test fun periodsCoverWholeWeekMonthAndYear() {
+        assertEquals("2026-12-23..2026-12-23", period(PeriodKind.DAY).span())
+        assertEquals("tuần bắt đầu thứ Hai", "2026-12-21..2026-12-27", period(PeriodKind.WEEK).span())
+        assertEquals("tuần vắt qua năm", "2026-12-28..2027-01-03", period(PeriodKind.WEEK, LocalDate.of(2027, 1, 1)).span())
+        assertEquals("2028-02-01..2028-02-29", period(PeriodKind.MONTH, LocalDate.of(2028, 2, 10)).span())
+        assertEquals("2026-01-01..2026-12-31", period(PeriodKind.YEAR).span())
+    }
+
+    @Test fun comparesOngoingPeriodWithTheSameNumberOfDays() {
+        assertEquals("2026-11-01..2026-11-23", period(PeriodKind.MONTH).previous(today).span())
+        assertEquals("2026-12-14..2026-12-16", period(PeriodKind.WEEK).previous(today).span())
+        assertEquals("kỳ đã hết thì lấy trọn", "2026-10-01..2026-10-31", period(PeriodKind.MONTH, LocalDate.of(2026, 11, 5)).previous(today).span())
+        val march30 = LocalDate.of(2027, 3, 30)
+        assertEquals("tháng trước ngắn hơn", "2027-02-01..2027-02-28", period(PeriodKind.MONTH, march30).previous(march30).span())
+        assertEquals("2026-11-21..2026-11-30", ReportPeriod(PeriodKind.CUSTOM, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 10)).previous(today).span())
+    }
+
+    private val food = CategoryEntity(1, "Ăn uống")
+    private val txs = listOf(
+        tx(1, amount = 100_000, time = at("2026-12-01T00:00:00"), categoryId = 1),
+        tx(2, amount = 50_000, time = at("2026-12-23T23:59:59"), categoryId = 1),
+        tx(3, amount = 400_000, time = at("2026-12-10T10:00:00")).copy(content = "=1+1 <a&b>"),
+        tx(4, amount = 75_000, time = at("2026-11-05T10:00:00"), categoryId = 1),
+        tx(5, amount = 999_000, time = at("2026-11-30T23:59:59"), categoryId = 1),
+        tx(6, amount = 2_000_000, time = at("2026-12-11T10:00:00")).copy(type = TxType.TRANSFER, feeAmount = 3_300),
+        tx(7, amount = 9_000_000, time = at("2026-12-12T10:00:00"), review = true),
+        tx(8, direction = Direction.IN, amount = 5_000_000, time = at("2026-12-05T09:00:00")),
+    )
+    private fun report(kind: PeriodKind) = PeriodReport.build(period(kind), txs, listOf(food), emptyList(), today, ZONE)
+
+    @Test fun itemsNameWhereTheMoneyWentAndAddUpToTheTotal() {
+        val r = report(PeriodKind.MONTH)
+        assertEquals(listOf("Chưa phân loại" to 400_000L, "Ăn uống" to 150_000L, "Phí chuyển khoản" to 3_300L), r.items.map { it.name to it.amount })
+        assertEquals(r.expense, r.items.sumOf { it.amount })
+        assertEquals("chỉ so với 1–23/11", 75_000L, r.items[1].previous)
+        assertEquals(listOf(2L, 1L), r.items[1].txs.map { it.id })
+        assertEquals(5_000_000L to 1, r.income to r.needsReview)
+        assertNull(PeriodReport.percentChange(10, 0))
+    }
+
+    @Test fun bucketsMatchTheTotals() {
+        assertEquals(31, report(PeriodKind.MONTH).buckets.size)
+        assertEquals(report(PeriodKind.MONTH).expense, report(PeriodKind.MONTH).buckets.sumOf { it.expense })
+        val year = report(PeriodKind.YEAR)
+        assertEquals(12, year.buckets.size)
+        assertEquals(year.expense, year.buckets.sumOf { it.expense })
+        assertEquals(7, report(PeriodKind.DAY).buckets.size)
+        val custom = ReportPeriod(PeriodKind.CUSTOM, LocalDate.of(2026, 11, 20), LocalDate.of(2027, 1, 5))
+        assertEquals("tháng bị cắt ở hai đầu", listOf(999_000L, 553_300L, 0L), PeriodReport.buckets(custom, txs, ZONE).map { it.expense })
+    }
+
+    @Test fun savingsAreNeitherIncomeNorSpending() {
+        val rows = listOf(
+            tx(1, amount = 3_000_000, type = TxType.SAVING), tx(2, direction = Direction.IN, amount = 1_000_000, type = TxType.SAVING), tx(3, amount = 20_000),
+        )
+        val r = PeriodReport.build(period(PeriodKind.MONTH), rows, emptyList(), emptyList(), today, ZONE)
+        assertEquals(listOf(0L, 20_000L, 3_000_000L, 1_000_000L), listOf(r.income, r.expense, r.savingsIn, r.savingsOut))
+    }
+
+    @Test fun recognisesSavingsFromTheContent() {
+        fun type(d: Direction, s: String) = Savings.typeOf(d, s)
+        listOf("Gửi tiết kiệm online", "gui tich kiem thang 12", "MO SO TIET KIEM", "Tiền gửi có kỳ hạn 6 tháng").forEach { assertEquals(it, TxType.SAVING, type(Direction.OUT, it)) }
+        listOf("Tat toan so tiet kiem", "Tra goc va lai tiet kiem", "rut tiet kiem").forEach { assertEquals(it, TxType.SAVING, type(Direction.IN, it)) }
+        assertEquals("lãi là thu nhập", TxType.INCOME, type(Direction.IN, "Tra lai tiet kiem thang 12"))
+        assertEquals(TxType.EXPENSE, type(Direction.OUT, "Tat toan khoan vay"))
+        assertEquals(TxType.EXPENSE, type(Direction.OUT, "tien gui xe"))
+    }
+
+    @Test fun workbookIsWritten() {
+        val file = File("build/test-output/bao-cao.xlsx").apply { parentFile!!.mkdirs() }
+        file.outputStream().use { Xlsx.write(it, ReportWorkbook.sheets(report(PeriodKind.MONTH), ZONE)) }
+        assertTrue(file.length() > 1000)
+        assertEquals("a&amp;&lt;b&gt; ", Xlsx.escape("a&<b>\u0001"))
+    }
+}

@@ -20,8 +20,6 @@ data class DailyReport(
     val needsReview: Int,
 )
 
-data class DayTotal(val date: LocalDate, val income: Long, val expense: Long)
-
 /** Tổng quan thu chi của một tháng và so sánh với tháng liền trước. */
 data class MonthlyOverview(
     val month: YearMonth,
@@ -47,14 +45,7 @@ object ReportBuilder {
         val range = dayRange(date, zone)
         val txs = all.filter { it.occurredAt in range }
         val billIds = categories.filter { it.isBill }.map { it.id }.toSet()
-        val byId = all.associateBy { it.id }
-        // Một cặp có thể vắt qua nửa đêm, nên tìm vế còn lại trong toàn bộ danh sách.
-        val transfers = txs.filter { it.type == TxType.TRANSFER }
-            .distinctBy { TransferMatcher.pairOf(it.id, it.linkedTransactionId ?: it.id) }
-            .map { tx ->
-                val legs = listOfNotNull(tx, tx.linkedTransactionId?.let(byId::get))
-                TransferPair(legs.find { it.direction == Direction.OUT }, legs.find { it.direction == Direction.IN })
-            }
+        val transfers = transfersIn(txs, all)
         return DailyReport(
             date = date,
             income = txs.sumOf(::incomeOf),
@@ -65,21 +56,17 @@ object ReportBuilder {
         )
     }
 
-    fun dayTotals(from: LocalDate, days: Int, all: List<TransactionEntity>, zone: ZoneId): List<DayTotal> {
-        val byDate = all.groupBy { it.occurredAt.toLocalDate(zone) }
-        return (0 until days).map { i ->
-            val d = from.plusDays(i.toLong())
-            val txs = byDate[d].orEmpty()
-            DayTotal(d, txs.sumOf(::incomeOf), txs.sumOf(BudgetCalculator::spentOf))
-        }
+    /** Các lần chuyển nội bộ có ít nhất một vế trong [txs]. */
+    fun transfersIn(txs: List<TransactionEntity>, all: List<TransactionEntity>): List<TransferPair> {
+        val byId = all.associateBy { it.id }
+        // Một cặp có thể vắt qua nửa đêm, nên tìm vế còn lại trong toàn bộ danh sách.
+        return txs.filter { it.type == TxType.TRANSFER }
+            .distinctBy { TransferMatcher.pairOf(it.id, it.linkedTransactionId ?: it.id) }
+            .map { tx ->
+                val legs = listOfNotNull(tx, tx.linkedTransactionId?.let(byId::get))
+                TransferPair(legs.find { it.direction == Direction.OUT }, legs.find { it.direction == Direction.IN })
+            }
     }
-
-    /** Chi theo danh mục, lớn nhất trước. Khóa null = chưa phân loại. */
-    fun byCategory(txs: List<TransactionEntity>): List<Pair<Long?, Long>> =
-        txs.groupBy { it.categoryId }
-            .map { (id, list) -> id to list.sumOf(BudgetCalculator::spentOf) }
-            .filter { it.second > 0 }
-            .sortedByDescending { it.second }
 
     fun monthlyOverview(month: YearMonth, all: List<TransactionEntity>, zone: ZoneId): MonthlyOverview {
         val currentRange = BudgetCalculator.range(BudgetPeriod.MONTH, month.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli(), zone)

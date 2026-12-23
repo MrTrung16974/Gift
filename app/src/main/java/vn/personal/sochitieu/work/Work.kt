@@ -15,11 +15,14 @@ import vn.personal.sochitieu.container
 import vn.personal.sochitieu.data.Settings
 import vn.personal.sochitieu.domain.BudgetCalculator
 import vn.personal.sochitieu.domain.MonthlyBills
+import vn.personal.sochitieu.domain.PeriodReport
 import vn.personal.sochitieu.domain.ReportBuilder
 import vn.personal.sochitieu.domain.TransferMatcher
+import vn.personal.sochitieu.domain.TxType
 import vn.personal.sochitieu.domain.dayRange
 import vn.personal.sochitieu.domain.formatVnd
 import vn.personal.sochitieu.domain.toLocalDate
+import vn.personal.sochitieu.domain.typeLabel
 import vn.personal.sochitieu.service.Notifications
 import java.time.Duration
 import java.time.LocalDate
@@ -93,7 +96,13 @@ class DailyReportWorker(context: Context, params: WorkerParameters) : CoroutineW
 
         val lines = buildList {
             add("Thu ${formatVnd(report.income)} · Chi ${formatVnd(report.expense)}")
+            val dayTxs = dayRange(date, zone).let { r -> all.filter { it.occurredAt in r } }
+            val items = PeriodReport.spending(dayTxs, emptyList(), categories, c.dao.bills())
+            items.take(4).forEach { add("• ${it.name}: ${formatVnd(it.amount)}") }
+            if (items.size > 4) add("• ${items.size - 4} mục khác: ${formatVnd(items.drop(4).sumOf { it.amount })}")
             if (report.bills.isNotEmpty()) add("Hóa đơn: ${report.bills.size} khoản, ${formatVnd(report.bills.sumOf { it.amount })}")
+            dayTxs.filter { it.type == TxType.SAVING && !it.needsReview }.groupBy { it.typeLabel() }
+                .forEach { (label, list) -> add("$label: ${formatVnd(list.sumOf { it.amount })}") }
             if (report.transfers.isNotEmpty()) add("Chuyển nội bộ: ${report.transfers.size} lần, ${formatVnd(report.transfers.sumOf { it.amount })}")
             c.dao.budgets().forEach { b ->
                 val range = BudgetCalculator.range(b.period, dayRange(date, zone).start, zone)

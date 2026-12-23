@@ -10,7 +10,7 @@ enum class Bank(val label: String) {
 /** Chiều tiền thực tế theo ngân hàng báo. Không đổi khi giao dịch được phân loại lại. */
 enum class Direction { IN, OUT }
 
-enum class TxType { INCOME, EXPENSE, TRANSFER }
+enum class TxType { INCOME, EXPENSE, TRANSFER, SAVING }
 
 enum class TransferState {
     NONE,

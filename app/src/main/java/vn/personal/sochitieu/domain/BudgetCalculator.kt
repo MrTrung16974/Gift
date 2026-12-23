@@ -15,7 +15,7 @@ data class TimeRange(val start: Long, val end: Long) {
 
 fun dayRange(date: LocalDate, zone: ZoneId): TimeRange = rangeOf(date, date.plusDays(1), zone)
 
-private fun rangeOf(from: LocalDate, until: LocalDate, zone: ZoneId) = TimeRange(
+fun rangeOf(from: LocalDate, until: LocalDate, zone: ZoneId) = TimeRange(
     from.atStartOfDay(zone).toInstant().toEpochMilli(),
     until.atStartOfDay(zone).toInstant().toEpochMilli(),
 )

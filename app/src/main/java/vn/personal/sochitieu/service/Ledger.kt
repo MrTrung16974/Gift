@@ -24,6 +24,7 @@ import vn.personal.sochitieu.domain.Categorizer
 import vn.personal.sochitieu.domain.Deduplicator
 import vn.personal.sochitieu.domain.Direction
 import vn.personal.sochitieu.domain.MonthlyBills
+import vn.personal.sochitieu.domain.Savings
 import vn.personal.sochitieu.domain.TransferMatcher
 import vn.personal.sochitieu.domain.TransferState
 import vn.personal.sochitieu.domain.TxType
@@ -99,14 +100,16 @@ class Ledger(
 
             val pending = parsed.direction == Direction.OUT &&
                 TransferMatcher.mentionsOwnAccount(parsed.content, dao.ownAccounts())
+            val type = Savings.typeOf(parsed.direction, parsed.content)
             insertAndMatch(
                 TransactionEntity(
-                    bank = raw.bank, direction = parsed.direction, type = parsed.direction.defaultType(),
+                    bank = raw.bank, direction = parsed.direction, type = type,
                     amount = parsed.amount, balance = parsed.balance,
                     occurredAt = parsed.occurredAt, postedAt = raw.postedAt, timeFromText = parsed.timeFromText,
                     content = parsed.content, categoryId = categoryFor(parsed.direction, parsed.content),
                     transferState = if (pending) TransferState.PENDING else TransferState.NONE,
-                    needsReview = !parsed.confident && !settings.trustGenericParser, fingerprint = fingerprint,
+                    // Chỉ khoản chi cần xác nhận. Tiền vào hoặc là thu, hoặc được ghép thành chuyển nội bộ ngay bên dưới.
+                    needsReview = type == TxType.EXPENSE && !parsed.confident && !settings.trustGenericParser, fingerprint = fingerprint,
                 ),
                 "${raw.title}\n${raw.text}",
             )
@@ -117,7 +120,7 @@ class Ledger(
     suspend fun addManual(bank: Bank, direction: Direction, amount: Long, occurredAt: Long, content: String, categoryId: Long?) = change {
         insertAndMatch(
             TransactionEntity(
-                bank = bank, direction = direction, type = direction.defaultType(), amount = amount,
+                bank = bank, direction = direction, type = Savings.typeOf(direction, content), amount = amount,
                 occurredAt = occurredAt, postedAt = occurredAt, content = content,
                 categoryId = categoryId ?: categoryFor(direction, content),
                 fingerprint = Deduplicator.fingerprint(bank, direction, amount, content),
@@ -129,7 +132,7 @@ class Ledger(
     suspend fun addFromReceipt(bank: Bank, amount: Long, occurredAt: Long, content: String, categoryId: Long?, fullText: String): TransactionEntity = change {
         insertAndMatch(
             TransactionEntity(
-                bank = bank, direction = Direction.OUT, type = TxType.EXPENSE, amount = amount,
+                bank = bank, direction = Direction.OUT, type = Savings.typeOf(Direction.OUT, content), amount = amount,
                 occurredAt = occurredAt, postedAt = occurredAt, timeFromText = true, content = content, // Chia sẻ trễ vẫn so theo giờ chuyển.
                 categoryId = categoryId ?: categoryFor(Direction.OUT, content),
                 fingerprint = Deduplicator.receiptFingerprint(bank, amount, content),
@@ -334,7 +337,8 @@ class Ledger(
         val updated = if (current.type == TxType.TRANSFER) {
             current.copy(occurredAt = occurredAt, content = cleanContent)
         } else {
-            val nextType = direction.defaultType()
+            // Loại tiết kiệm đã chọn được giữ, trừ khi đổi chiều tiền.
+            val nextType = if (direction == current.direction) current.type else Savings.typeOf(direction, cleanContent)
             current.copy(
                 bank = bank,
                 direction = direction,
@@ -431,8 +435,28 @@ class Ledger(
     }
 
     private fun TransactionEntity.unlinked() = copy(
-        type = direction.defaultType(), transferState = TransferState.NONE, linkedTransactionId = null, feeAmount = 0, accountVerified = false,
+        type = Savings.typeOf(direction, content), transferState = TransferState.NONE, linkedTransactionId = null, feeAmount = 0, accountVerified = false,
     )
+
+    /** Người dùng cho biết khoản này là (hoặc không phải) gửi hay rút tiết kiệm. */
+    suspend fun setSaving(id: Long, saving: Boolean) = change {
+        val tx = dao.transaction(id) ?: return@change
+        if (tx.type == TxType.TRANSFER) return@change
+        dao.update(tx.copy(type = if (saving) TxType.SAVING else tx.direction.defaultType(), needsReview = false))
+    }
+
+    /** Chạy một lần sau khi cập nhật; sau đó lựa chọn tay của người dùng luôn được giữ. */
+    suspend fun reclassifyOnce() {
+        if (settings.reclassified) return
+        change {
+            dao.transactions().filter { it.type != TxType.TRANSFER }.forEach { tx ->
+                val type = Savings.typeOf(tx.direction, tx.content)
+                val next = tx.copy(type = type, needsReview = tx.needsReview && type == TxType.EXPENSE)
+                if (next != tx) dao.update(next)
+            }
+        }
+        settings.reclassified = true
+    }
 
     suspend fun confirm(id: Long) = change {
         dao.transaction(id)?.let { dao.update(it.copy(needsReview = false)) }

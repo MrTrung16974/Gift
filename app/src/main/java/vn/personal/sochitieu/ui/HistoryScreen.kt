@@ -47,6 +47,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -84,6 +85,7 @@ import vn.personal.sochitieu.domain.ReportBuilder
 import vn.personal.sochitieu.domain.TransferMatcher
 import vn.personal.sochitieu.domain.TransferState
 import vn.personal.sochitieu.domain.TxType
+import vn.personal.sochitieu.domain.typeLabel
 import vn.personal.sochitieu.domain.dayRange
 import vn.personal.sochitieu.domain.foldVietnamese
 import vn.personal.sochitieu.domain.formatVnd
@@ -104,6 +106,7 @@ private enum class Filter(val label: String) {
     EXPENSE("Chi"),
     INCOME("Thu"),
     TRANSFER("Nội bộ"),
+    SAVING("Tiết kiệm"),
     REVIEW("Xem lại"),
 }
 
@@ -173,6 +176,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}) {
                 Filter.INCOME -> tx.type == TxType.INCOME
                 Filter.EXPENSE -> tx.type == TxType.EXPENSE
                 Filter.TRANSFER -> tx.type == TxType.TRANSFER && tx.direction == Direction.OUT
+                Filter.SAVING -> tx.type == TxType.SAVING
                 Filter.REVIEW -> tx.needsReview
             }
             if (!matchesFilter) return@filter false
@@ -674,6 +678,7 @@ private fun TransactionRow(
     val (icon, tint) = when (tx.type) {
         TxType.INCOME -> AppIcons.ArrowDownLeft to palette.income
         TxType.TRANSFER -> AppIcons.SwapHorizontal to palette.transfer
+        TxType.SAVING -> AppIcons.Bank to palette.transfer
         TxType.EXPENSE -> {
             val visual = categoryVisual(category?.name, palette, category?.isBill == true || bill != null)
             visual.icon to visual.color
@@ -682,12 +687,12 @@ private fun TransactionRow(
     val amountColor = when (tx.type) {
         TxType.INCOME -> palette.income
         TxType.EXPENSE -> palette.expense
-        TxType.TRANSFER -> palette.transfer
+        TxType.TRANSFER, TxType.SAVING -> palette.transfer
     }
     val prefix = when (tx.type) {
         TxType.INCOME -> "+"
         TxType.EXPENSE -> "-"
-        TxType.TRANSFER -> ""
+        TxType.TRANSFER, TxType.SAVING -> ""
     }
 
     Row(
@@ -711,6 +716,7 @@ private fun TransactionRow(
             val meta = listOfNotNull(
                 timeText(tx.occurredAt),
                 tx.bank.label.takeIf { tx.type != TxType.TRANSFER },
+                tx.typeLabel().takeIf { tx.type == TxType.SAVING },
                 category?.name,
             ).joinToString(" · ")
             Hint(meta, maxLines = 1)
@@ -764,7 +770,7 @@ fun routeText(tx: TransactionEntity, other: TransactionEntity?): String {
 private fun signedAmount(tx: TransactionEntity) = when (tx.type) {
     TxType.INCOME -> "+${formatVnd(tx.amount)}"
     TxType.EXPENSE -> "-${formatVnd(tx.amount)}"
-    TxType.TRANSFER -> formatVnd(tx.amount)
+    TxType.TRANSFER, TxType.SAVING -> formatVnd(tx.amount)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -806,12 +812,12 @@ private fun TransactionDetailSheet(
     val amountColor = when (tx.type) {
         TxType.INCOME -> palette.income
         TxType.EXPENSE -> palette.expense
-        TxType.TRANSFER -> palette.transfer
+        TxType.TRANSFER, TxType.SAVING -> palette.transfer
     }
     val prefix = when (tx.type) {
         TxType.INCOME -> "+"
         TxType.EXPENSE -> "-"
-        TxType.TRANSFER -> ""
+        TxType.TRANSFER, TxType.SAVING -> ""
     }
 
     ModalBottomSheet(
@@ -840,6 +846,7 @@ private fun TransactionDetailSheet(
                             TxType.INCOME -> "Khoản thu · ${tx.bank.label}"
                             TxType.EXPENSE -> "Khoản chi · ${tx.bank.label}"
                             TxType.TRANSFER -> "Chuyển nội bộ"
+                            TxType.SAVING -> "${tx.typeLabel()} · ${tx.bank.label}"
                         },
                         color = amountColor,
                     )
@@ -923,6 +930,19 @@ private fun TransactionDetailSheet(
                     Hint(if (incoming) "Hoặc tôi tự chuyển từ:" else "Hoặc tôi tự chuyển sang:")
                     Choices<Bank?>(Bank.entries.filter { it != tx.bank && it != Bank.OTHER }, null, { it!!.label }, Modifier.padding(top = 4.dp)) {
                         scope.launch { c.ledger.markOwnTransfer(tx.id, it!!) }
+                    }
+                }
+            }
+
+            // Tiết kiệm
+            if (tx.type != TxType.TRANSFER) {
+                GlassCard {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (tx.direction == Direction.OUT) "Gửi tiết kiệm" else "Rút tiết kiệm", style = MaterialTheme.typography.titleSmall)
+                            Hint(if (tx.direction == Direction.OUT) "Ghi riêng, không tính vào chi và hạn mức." else "Ghi riêng, không tính vào thu.")
+                        }
+                        Switch(tx.type == TxType.SAVING, { scope.launch { c.ledger.setSaving(tx.id, it) } })
                     }
                 }
             }

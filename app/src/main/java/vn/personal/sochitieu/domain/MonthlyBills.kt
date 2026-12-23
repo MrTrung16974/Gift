@@ -40,7 +40,7 @@ object MonthlyBills {
     fun isActive(bill: MonthlyBillEntity, month: Int) = month >= bill.startMonth && (bill.endMonth == null || month <= bill.endMonth)
 
     /** Giao dịch có thực sự là một lần đóng: chuyển nội bộ giữ billId nhưng không được tính. */
-    fun isPayment(tx: TransactionEntity) = tx.billId != null && tx.type == TxType.EXPENSE
+    fun isPayment(tx: TransactionEntity) = tx.billId != null && tx.direction == Direction.OUT && (tx.type == TxType.EXPENSE || tx.type == TxType.SAVING)
 
     fun keywords(bill: MonthlyBillEntity): List<String> =
         bill.keywords.split(',', '\n').map { it.foldVietnamese() }.filter { it.isNotEmpty() }

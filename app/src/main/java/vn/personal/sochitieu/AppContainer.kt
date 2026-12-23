@@ -36,6 +36,7 @@ class App : Application() {
         container.scope.launch {
             container.ledger.seedCategories()
             container.ledger.settlePending()
+            container.ledger.reclassifyOnce()
         }
     }
 }
