@@ -77,6 +77,7 @@ import vn.personal.sochitieu.data.MonthlyBillEntity
 import vn.personal.sochitieu.data.TransactionEntity
 import vn.personal.sochitieu.domain.Bank
 import vn.personal.sochitieu.domain.BudgetCalculator
+import vn.personal.sochitieu.domain.Deduplicator
 import vn.personal.sochitieu.domain.Direction
 import vn.personal.sochitieu.domain.MonthlyBills
 import vn.personal.sochitieu.domain.ReportBuilder
@@ -723,7 +724,7 @@ private fun TransactionRow(
             }
             val status = when {
                 tx.transferState == TransferState.PENDING -> "Đang chờ khớp chuyển nội bộ…"
-                tx.transferState == TransferState.AUTO -> "Tự ghép chuyển nội bộ"
+                tx.transferState == TransferState.AUTO -> if (tx.accountVerified) "Tự ghép · khớp số tài khoản" else "Tự ghép · chỉ khớp số tiền và giờ"
                 suggested -> "Có thể là chuyển nội bộ · chạm để gộp"
                 else -> null
             }
@@ -900,6 +901,18 @@ private fun TransactionDetailSheet(
                     Text(routeText(tx, other), fontWeight = FontWeight.SemiBold)
                     if (other != null) Hint("${dateTimeText(other.occurredAt)} · ${other.content}", Modifier.padding(top = 2.dp))
                     if (tx.feeAmount > 0) Hint("Phí ${formatVnd(tx.feeAmount)} được tính vào chi tiêu", Modifier.padding(top = 2.dp))
+                    if (other != null) {
+                        val gap = kotlin.math.abs(tx.occurredAt - other.occurredAt) / 60_000
+                        Hint(if (tx.feeAmount == 0L) "✓ Khớp số tiền" else "• Số tiền lệch bằng phần phí", Modifier.padding(top = 6.dp))
+                        Hint(if (gap <= 5) "✓ Cùng thời điểm" else "• Cách nhau $gap phút")
+                        Hint(if (tx.accountVerified) "✓ Khớp số tài khoản của bạn" else "• Không thấy số tài khoản của bạn trong thông báo")
+                        listOf(tx, other).firstOrNull(Deduplicator::isInferred)?.let {
+                            Hint("• ${it.bank.label} chưa báo giao dịch này, app suy ra từ bên kia")
+                        }
+                        if (tx.transferState == TransferState.AUTO && !tx.accountVerified) {
+                            TextButton({ scope.launch { c.ledger.confirmTransfer(tx.id) } }) { Text("Đúng, tôi chuyển cho chính mình") }
+                        }
+                    }
                     TextButton({ scope.launch { c.ledger.unlink(tx.id) } }, Modifier.padding(top = 4.dp)) {
                         Text("Tách ra, đây không phải chuyển nội bộ")
                     }

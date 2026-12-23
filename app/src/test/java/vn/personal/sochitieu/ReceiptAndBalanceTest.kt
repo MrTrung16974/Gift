@@ -10,11 +10,14 @@ import vn.personal.sochitieu.data.OwnAccountEntity
 import vn.personal.sochitieu.domain.BalanceGap
 import vn.personal.sochitieu.domain.BalanceReconciler
 import vn.personal.sochitieu.domain.Bank
+import vn.personal.sochitieu.domain.ChatSender
 import vn.personal.sochitieu.domain.Direction
 import vn.personal.sochitieu.domain.OcrLine
 import vn.personal.sochitieu.domain.ReceiptParser
 import vn.personal.sochitieu.domain.TransferMatcher
+import vn.personal.sochitieu.domain.TransferMatcher.Evidence
 import vn.personal.sochitieu.domain.TxType
+import vn.personal.sochitieu.domain.parser.GenericParser
 import vn.personal.sochitieu.domain.sameAsReceipt
 
 /** Bố cục biên lai ở đây là phỏng đoán, không phải mẫu thật của ngân hàng. */
@@ -124,5 +127,38 @@ class ReceiptAndBalanceTest {
         assertEquals("19031234567890", TransferMatcher.accountDigits("1903 1234 5678 90"))
         assertNull(TransferMatcher.accountDigits("12345"))
         assertNull(TransferMatcher.accountDigits("NGUYEN VAN A"))
+    }
+
+    private fun evidence(out: String, into: String) = TransferMatcher.evidence(out, Bank.TECHCOMBANK, into, Bank.MB, own)
+
+    @Test fun accountNumbersConfirmOrContradictAPair() {
+        assertEquals(Evidence.CONFIRMED, evidence("TK 1903xxx -500,000 ND: ck", "+500,000 TU: NGUYEN VAN A - 19031234567890"))
+        assertEquals(Evidence.CONFIRMED, evidence("chuyen den 0349998888", "+500,000 ND: ck"))
+        assertEquals(Evidence.UNKNOWN, evidence("TK 19031234567890: -500,000 ND: ck luc 10:00 22/12/2026", "TK 0349998888: +500,000 ND: ck"))
+        assertEquals("người khác gửi đến", Evidence.CONFLICT, evidence("-500,000 ND: ck", "+500,000 TU: LE B - 9704000011112222"))
+        assertEquals("gửi cho người khác", Evidence.CONFLICT, evidence("Chuyển đến tài khoản 9999888877", "+500,000 ND: ck"))
+        assertEquals("chưa khai số tài khoản", Evidence.UNKNOWN,
+            TransferMatcher.evidence("den 9999888877", Bank.TECHCOMBANK, "x", Bank.MB, emptyList()))
+    }
+
+    // Tin qua Zalo
+    @Test fun onlyBankSendersAreReadFromZalo() {
+        val on = setOf(Bank.TECHCOMBANK, Bank.MB)
+        assertEquals(Bank.TECHCOMBANK, ChatSender.bankOf("Techcombank", "x", on))
+        assertEquals(Bank.TECHCOMBANK, ChatSender.bankOf("Techcombank (3 tin nhắn)", "x", on))
+        assertEquals(Bank.TECHCOMBANK, ChatSender.bankOf("Zalo", "Techcombank: Số dư thay đổi", on))
+        assertEquals(Bank.MB, ChatSender.bankOf("MB Bank", "x", on))
+        assertNull("bạn bè nhắc tên ngân hàng", ChatSender.bankOf("Lan", "Techcombank vừa trừ 500,000 VND", on))
+        assertNull(ChatSender.bankOf("Nhóm MB hội bạn", "x", on))
+        assertNull("đang tắt", ChatSender.bankOf("Techcombank", "x", emptySet()))
+    }
+
+    @Test fun zaloStyleBalanceMessages() {
+        fun p(t: String) = GenericParser(ZONE).parse("Techcombank", t, now)
+        val a = p("Thông báo biến động số dư\nTài khoản: 1903xxxx7890\nSố tiền GD: -VND 1,200,000\nSố dư: VND 3,400,000\nNội dung: tien nha\nKhông chia sẻ OTP cho bất kỳ ai")!!
+        assertEquals(listOf(Direction.OUT, 1_200_000L, 3_400_000L, "tien nha"), listOf(a.direction, a.amount, a.balance, a.content))
+        assertEquals(50_000L, p("TK 1903xxxx7890 giảm 50.000 VND lúc 10:05 22/12/2026. Số dư: 100.000 VND")!!.amount)
+        assertNull("mã OTP", p("Mã OTP 123456 để chuyển 500,000 VND"))
+        assertNull("quảng cáo", p("Ưu đãi hoàn tiền đến 500.000 VND khi mở thẻ"))
     }
 }

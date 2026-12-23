@@ -28,10 +28,16 @@ interface AppDao {
     suspend fun matchPool(amount: Long, direction: Direction, notBank: Bank): List<TransactionEntity>
     @Query("SELECT * FROM transactions WHERE transferState = 'PENDING'") suspend fun pendingTransfers(): List<TransactionEntity>
 
+    @Query("""SELECT * FROM transactions WHERE bank = :bank AND direction = :direction AND amount = :amount
+        AND occurredAt BETWEEN :from AND :until""")
+    suspend fun similar(bank: Bank, direction: Direction, amount: Long, from: Long, until: Long): List<TransactionEntity>
+
     // Thông báo thô
     /** @return -1 nếu thông báo này đã được lưu. */
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertRaw(raw: RawNotificationEntity): Long
     @Query("UPDATE raw_notifications SET parsed = 1 WHERE id = :id") suspend fun markParsed(id: Long)
+    /** Giữ lại dòng để không xử lý lại, chỉ bỏ nội dung. */
+    @Query("UPDATE raw_notifications SET title = '', text = '(đã bỏ nội dung có OTP)' WHERE id = :id") suspend fun eraseRaw(id: Long)
     @Query("SELECT * FROM raw_notifications ORDER BY postedAt DESC") fun observeRaw(): Flow<List<RawNotificationEntity>>
     @Query("SELECT * FROM raw_notifications WHERE bank = :bank AND postedAt = :postedAt") suspend fun rawAt(bank: Bank, postedAt: Long): List<RawNotificationEntity>
     @Query("DELETE FROM raw_notifications WHERE postedAt < :before") suspend fun deleteRawBefore(before: Long)

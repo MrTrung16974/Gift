@@ -18,6 +18,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,11 +31,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vn.personal.sochitieu.data.BankSourceEntity
 import vn.personal.sochitieu.domain.Bank
+import vn.personal.sochitieu.domain.ChatSender
 import vn.personal.sochitieu.domain.foldVietnamese
 
 /** Gắn từng ngân hàng với app đã cài, thay vì đoán package name. */
@@ -89,6 +92,13 @@ fun BankSourcePicker() {
         ) {
             Text("+ Thêm ngân hàng hoặc ví khác")
         }
+
+        val zalo by c.settings.zaloBanks.collectAsStateWithLifecycle()
+        SectionTitle("Biến động số dư qua Zalo", Modifier.padding(top = 12.dp))
+        Hint("Chỉ đọc tin do chính ngân hàng gửi. Tin nhắn khác trên Zalo bị bỏ qua và không được lưu. Zalo cần bật thông báo có hiện nội dung tin nhắn.")
+        mainBanks.forEach { bank ->
+            SettingRow(title = "${bank.label} qua Zalo") { Switch(bank in zalo, { c.settings.setZaloBank(bank, it) }) }
+        }
     }
 
     picking?.let { bank ->
@@ -109,7 +119,7 @@ private fun AppPicker(bank: Bank, taken: Set<String>, onDismiss: () -> Unit, onP
             val pm = context.packageManager
             pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
                 .map { InstalledApp(it.activityInfo.packageName, it.loadLabel(pm).toString()) }
-                .filter { it.packageName != context.packageName }
+                .filter { it.packageName != context.packageName && it.packageName != ChatSender.ZALO }
                 .distinctBy { it.packageName }.sortedBy { it.label.foldVietnamese() }
         }
     }

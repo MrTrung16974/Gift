@@ -59,6 +59,27 @@ object TransferMatcher {
             .filter { a -> accountDigits(a.value)?.let { containsAccount(text, it) } == true }
             .mapNotNull { it.bank }.distinct().singleOrNull()
 
+    enum class Evidence { CONFIRMED, UNKNOWN, CONFLICT }
+
+    private const val ACCOUNT_TOKEN = """\b[^\d\n]{0,40}?(?<![\dX*])[\dX*]{8,19}(?![\dX*])"""
+    private val DESTINATION = Regex("""\b(?:DEN|TOI|CHO|NGUOI NHAN|TK NHAN|TAI KHOAN NHAN)$ACCOUNT_TOKEN""")
+    private val SOURCE = Regex("""\b(?:TU|NGUOI CHUYEN|NGUOI GUI|TK CHUYEN|TK GUI|TAI KHOAN CHUYEN)$ACCOUNT_TOKEN""")
+
+    /**
+     * Số tài khoản trong thông báo của hai bên nói gì về một cặp cùng số tiền, cùng lúc.
+     * CONFLICT khi thông báo ghi rõ tài khoản bên kia mà không phải của mình; chỉ kết luận được nếu
+     * người dùng đã khai số tài khoản ở ngân hàng đó.
+     */
+    fun evidence(outText: String, outBank: Bank, inText: String, inBank: Bank, own: List<OwnAccountEntity>): Evidence {
+        fun numbers(bank: Bank) = own.filter { it.bank == bank }.mapNotNull { accountDigits(it.value) }
+        val from = numbers(outBank)
+        val to = numbers(inBank)
+        if (to.any { containsAccount(outText, it) } || from.any { containsAccount(inText, it) }) return Evidence.CONFIRMED
+        val wrongTarget = to.isNotEmpty() && DESTINATION.containsMatchIn(outText.foldVietnamese())
+        val wrongSource = from.isNotEmpty() && SOURCE.containsMatchIn(inText.foldVietnamese())
+        return if (wrongTarget || wrongSource) Evidence.CONFLICT else Evidence.UNKNOWN
+    }
+
     /** Khớp cả số bị che một phần như 1903xxxx8888, miễn còn thấy ít nhất 4 số cuối hoặc 6 số tổng cộng. */
     private fun containsAccount(text: String, digits: String): Boolean {
         if (Regex("(?<!\\d)$digits(?!\\d)").containsMatchIn(text)) return true

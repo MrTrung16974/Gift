@@ -98,6 +98,19 @@ class Settings(context: Context) {
         get() = prefs.getLong("last_report_at", 0)
         set(v) = prefs.edit { putLong("last_report_at", v) }
 
+    private val zaloBanksState = MutableStateFlow(
+        prefs.getStringSet("zalo_banks", setOf(Bank.TECHCOMBANK.name)).orEmpty().mapNotNull { n -> Bank.entries.find { it.name == n } }.toSet(),
+    )
+
+    /** Ngân hàng được đọc biến động số dư qua tin Zalo. */
+    val zaloBanks: StateFlow<Set<Bank>> = zaloBanksState
+
+    fun setZaloBank(bank: Bank, on: Boolean) {
+        val next = if (on) zaloBanksState.value + bank else zaloBanksState.value - bank
+        prefs.edit { putStringSet("zalo_banks", next.map { it.name }.toSet()) }
+        zaloBanksState.value = next
+    }
+
     /** Tính luôn kết quả của bộ đọc chung vào tổng, không chờ xác nhận. */
     var trustGenericParser: Boolean
         get() = prefs.getBoolean("trust_generic", false)

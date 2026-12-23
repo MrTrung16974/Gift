@@ -28,6 +28,8 @@ import vn.personal.sochitieu.domain.TransferMatcher
 import vn.personal.sochitieu.domain.TransferState
 import vn.personal.sochitieu.domain.TxType
 import vn.personal.sochitieu.domain.defaultType
+import vn.personal.sochitieu.domain.parser.GenericParser
+import vn.personal.sochitieu.domain.parser.ParsedTransaction
 import vn.personal.sochitieu.domain.parser.ParserRegistry
 import vn.personal.sochitieu.domain.toIndex
 import vn.personal.sochitieu.domain.toLocalDate
@@ -69,10 +71,15 @@ class Ledger(
         val saved = change {
             val rawId = dao.insertRaw(raw)
             if (rawId == -1L) return@change null
-            val parsed = parsers.parse(raw.bank, raw.title, raw.text, raw.postedAt) ?: return@change null
+            val parsed = parsers.parse(raw.bank, raw.title, raw.text, raw.postedAt)
+            if (parsed == null) {
+                if (GenericParser.mentionsOtp(raw.text)) dao.eraseRaw(rawId) // Không giữ mã OTP.
+                return@change null
+            }
             dao.markParsed(rawId)
             val fingerprint = Deduplicator.fingerprint(raw.bank, parsed.direction, parsed.amount, parsed.content)
             if (Deduplicator.isDuplicate(parsed, raw.postedAt, dao.byFingerprint(fingerprint))) return@change null
+            if (reportedByOtherApp(raw, parsed)) return@change null
 
             val awaiting = dao.awaitingNotification(
                 raw.bank, parsed.direction, parsed.amount,
@@ -101,7 +108,8 @@ class Ledger(
                     transferState = if (pending) TransferState.PENDING else TransferState.NONE,
                     needsReview = !parsed.confident && !settings.trustGenericParser, fingerprint = fingerprint,
                 ),
-            ).let { linkOwnAccount(it, "${raw.title}\n${raw.text}") }
+                "${raw.title}\n${raw.text}",
+            )
         }
         if (saved?.transferState == TransferState.PENDING) schedulePendingChecks()
     }
@@ -126,16 +134,22 @@ class Ledger(
                 categoryId = categoryId ?: categoryFor(Direction.OUT, content),
                 fingerprint = Deduplicator.receiptFingerprint(bank, amount, content),
             ),
-        ).let { linkOwnAccount(it, fullText) }
+            fullText,
+        )
     }
 
     /** Thông báo có số tài khoản của mình ở ngân hàng khác: tự ghi thành chuyển nội bộ, tạo luôn vế còn thiếu. */
     private suspend fun linkOwnAccount(tx: TransactionEntity, text: String): TransactionEntity {
         if (tx.linkedTransactionId != null) return tx
         val counterpart = TransferMatcher.ownCounterpart(text, tx.bank, dao.ownAccounts()) ?: return tx
-        // Có sẵn ứng viên thật nhưng chưa rõ cặp nào: để người dùng chọn, không tạo thêm vế mới.
+        // Có sẵn giao dịch thật ở đúng ngân hàng đó: ghép với nó, hoặc để người dùng chọn nếu có nhiều.
         val rejected = dao.rejectedPairs().toSet()
-        if (dao.matchPool(tx.amount, tx.direction.opposite(), tx.bank).any { TransferMatcher.isCandidate(tx, it, rejected) }) return tx
+        val real = dao.matchPool(tx.amount, tx.direction.opposite(), tx.bank).filter { it.bank == counterpart && TransferMatcher.isCandidate(tx, it, rejected) }
+        if (real.size > 1) return tx
+        if (real.size == 1) {
+            linkPair(tx, real.single(), TransferState.AUTO, verified = true)
+            return dao.transaction(tx.id)!!
+        }
         return createLeg(tx, counterpart, TransferState.AUTO)
     }
 
@@ -149,7 +163,7 @@ class Ledger(
             postedAt = tx.postedAt, timeFromText = tx.timeFromText, content = content,
             fingerprint = Deduplicator.inferredFingerprint(bank, direction, tx.amount, content),
         )
-        linkPair(tx, leg.copy(id = dao.insert(leg)), state)
+        linkPair(tx, leg.copy(id = dao.insert(leg)), state, verified = state == TransferState.AUTO)
         return dao.transaction(tx.id)!!
     }
 
@@ -169,8 +183,7 @@ class Ledger(
         val split = dao.rejectedPairs().flatMap { listOf(it.firstId, it.secondId) }.toSet()
         dao.transactions().filter { it.linkedTransactionId == null && it.id !in split }.count { old ->
             val tx = dao.transaction(old.id)!! // Có thể vừa được ghép ở vòng trước.
-            val raws = dao.rawAt(tx.bank, tx.postedAt).joinToString("\n") { "${it.title}\n${it.text}" }
-            tx.linkedTransactionId == null && linkOwnAccount(tx, "${tx.content}\n$raws").linkedTransactionId != null
+            tx.linkedTransactionId == null && linkOwnAccount(tx, textOf(tx)).linkedTransactionId != null
         }
     }
 
@@ -214,17 +227,39 @@ class Ledger(
     private suspend fun categoryFor(direction: Direction, content: String) =
         if (direction == Direction.OUT) Categorizer.categorize(content, dao.rules()) else null
 
-    private suspend fun insertAndMatch(tx: TransactionEntity): TransactionEntity {
+    /** Cùng giao dịch được báo qua hai kênh, ví dụ app ngân hàng và Zalo: nội dung khác nhau nên phải so số tiền và giờ. */
+    private suspend fun reportedByOtherApp(raw: RawNotificationEntity, parsed: ParsedTransaction): Boolean =
+        dao.similar(raw.bank, parsed.direction, parsed.amount, parsed.occurredAt - Deduplicator.AWAIT_WINDOW, parsed.occurredAt + Deduplicator.AWAIT_WINDOW)
+            .filter { it.balance == null || parsed.balance == null || it.balance == parsed.balance }
+            .any { old -> dao.rawAt(old.bank, old.postedAt).let { r -> r.isNotEmpty() && r.none { it.packageName == raw.packageName } } }
+
+    /** Mọi chữ biết được về một giao dịch, gồm cả thông báo gốc nếu còn giữ. */
+    private suspend fun textOf(tx: TransactionEntity) =
+        (listOf(tx.content) + dao.rawAt(tx.bank, tx.postedAt).map { "${it.title}\n${it.text}" }).joinToString("\n")
+
+    private suspend fun evidence(a: TransactionEntity, aText: String, b: TransactionEntity, own: List<OwnAccountEntity>): TransferMatcher.Evidence {
+        val bText = textOf(b)
+        return if (a.direction == Direction.OUT) TransferMatcher.evidence(aText, a.bank, bText, b.bank, own)
+        else TransferMatcher.evidence(bText, b.bank, aText, a.bank, own)
+    }
+
+    /** @param text toàn bộ chữ trên thông báo hoặc biên lai, để đối chiếu số tài khoản. */
+    private suspend fun insertAndMatch(tx: TransactionEntity, text: String = tx.content): TransactionEntity {
         val billed = withBill(tx, dao.bills())
         val saved = billed.copy(id = dao.insert(billed))
         val opposite = if (saved.direction == Direction.IN) Direction.OUT else Direction.IN
-        val pool = dao.matchPool(saved.amount, opposite, saved.bank)
-        val result = TransferMatcher.match(saved, pool, dao.rejectedPairs().toSet())
-        if (result is TransferMatcher.Result.Match) {
-            linkPair(saved, result.other, TransferState.AUTO)
+        val rejected = dao.rejectedPairs().toSet()
+        val own = dao.ownAccounts()
+        val judged = dao.matchPool(saved.amount, opposite, saved.bank).filter { TransferMatcher.isCandidate(saved, it, rejected) }
+            .map { it to evidence(saved, text, it, own) }
+        // Có số tài khoản làm chứng thì chọn được ngay cả khi nhiều khoản trùng số tiền.
+        val confirmed = judged.filter { it.second == TransferMatcher.Evidence.CONFIRMED }
+        val possible = confirmed.ifEmpty { judged.filter { it.second != TransferMatcher.Evidence.CONFLICT } }
+        if (possible.size == 1) {
+            linkPair(saved, possible.single().first, TransferState.AUTO, verified = confirmed.isNotEmpty())
             return dao.transaction(saved.id)!!
         }
-        return saved
+        return if (possible.isEmpty()) linkOwnAccount(saved, text) else saved
     }
 
     /** Gắn khoản hàng tháng theo từ khóa. Chuyển nội bộ cũng được gắn, nhưng chỉ có tác dụng nếu bị tách ra. */
@@ -350,14 +385,16 @@ class Ledger(
         count
     }
 
-    private suspend fun linkPair(a: TransactionEntity, b: TransactionEntity, state: TransferState) {
+    private suspend fun linkPair(a: TransactionEntity, b: TransactionEntity, state: TransferState, verified: Boolean = false) {
         val (out, into) = if (a.direction == Direction.OUT) a to b else b to a
         dao.update(
             out.copy(
                 type = TxType.TRANSFER, transferState = state, linkedTransactionId = into.id,
-                feeAmount = (out.amount - into.amount).coerceAtLeast(0), needsReview = false,
+                feeAmount = (out.amount - into.amount).coerceAtLeast(0), needsReview = false, accountVerified = verified,
             ),
-            into.copy(type = TxType.TRANSFER, transferState = state, linkedTransactionId = out.id, needsReview = false),
+            into.copy(
+                type = TxType.TRANSFER, transferState = state, linkedTransactionId = out.id, needsReview = false, accountVerified = verified,
+            ),
         )
     }
 
@@ -369,6 +406,12 @@ class Ledger(
         dao.unreject(TransferMatcher.pairOf(a.id, b.id))
         linkPair(a, b, TransferState.MANUAL)
         true
+    }
+
+    /** Người dùng xác nhận một cặp tự ghép là đúng. */
+    suspend fun confirmTransfer(id: Long) = change {
+        val tx = dao.transaction(id) ?: return@change
+        listOfNotNull(tx, tx.linkedTransactionId?.let { dao.transaction(it) }).forEach { dao.update(it.copy(transferState = TransferState.MANUAL)) }
     }
 
     suspend fun unlink(id: Long) = change {
@@ -388,7 +431,7 @@ class Ledger(
     }
 
     private fun TransactionEntity.unlinked() = copy(
-        type = direction.defaultType(), transferState = TransferState.NONE, linkedTransactionId = null, feeAmount = 0,
+        type = direction.defaultType(), transferState = TransferState.NONE, linkedTransactionId = null, feeAmount = 0, accountVerified = false,
     )
 
     suspend fun confirm(id: Long) = change {

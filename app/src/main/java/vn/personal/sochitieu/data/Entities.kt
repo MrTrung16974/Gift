@@ -39,6 +39,8 @@ data class TransactionEntity(
     val billMonth: Int? = null,
     /** Người dùng đã tự chọn (kể cả chọn "không phải"): không tự gắn lại. */
     @ColumnInfo(defaultValue = "0") val billManual: Boolean = false,
+    /** Cặp chuyển nội bộ có số tài khoản của mình làm chứng, không chỉ trùng số tiền và giờ. */
+    @ColumnInfo(defaultValue = "0") val accountVerified: Boolean = false,
 )
 
 /** Khoản phải đóng hàng tháng: tiền nhà, điện, trả góp... Tháng lưu theo YearMonth.toIndex(). */

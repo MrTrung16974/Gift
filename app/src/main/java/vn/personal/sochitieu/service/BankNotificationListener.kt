@@ -8,6 +8,7 @@ import android.annotation.SuppressLint
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,6 +17,7 @@ import vn.personal.sochitieu.BuildConfig
 import vn.personal.sochitieu.container
 import vn.personal.sochitieu.data.RawNotificationEntity
 import vn.personal.sochitieu.domain.Bank
+import vn.personal.sochitieu.domain.ChatSender
 
 class BankNotificationListener : NotificationListenerService() {
 
@@ -36,6 +38,7 @@ class BankNotificationListener : NotificationListenerService() {
     private fun handle(sbn: StatusBarNotification) {
         if (sbn.packageName == packageName) return
         val n = sbn.notification
+        if (isZalo(sbn)) return handleChat(sbn)
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         val title = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = textOf(n)
@@ -57,6 +60,54 @@ class BankNotificationListener : NotificationListenerService() {
             } catch (e: Exception) {
                 // Không ghi nội dung thông báo ra log.
                 Log.e(TAG, "Không xử lý được thông báo từ ${sbn.packageName}", e)
+            }
+        }
+    }
+
+    private fun isZalo(sbn: StatusBarNotification) = sbn.packageName == ChatSender.ZALO ||
+        (BuildConfig.DEBUG && sbn.packageName == "com.android.shell" && sbn.tag.orEmpty().startsWith("ZALO"))
+
+    private class ChatMessage(val sender: String, val text: String, val time: Long, val key: String)
+
+    /** Một thông báo Zalo có thể gộp nhiều tin và được đăng lại mỗi khi có tin mới, nên tách và nhận diện từng tin. */
+    private fun chatMessages(sbn: StatusBarNotification): List<ChatMessage> {
+        val n = sbn.notification
+        val title = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)?.messages.orEmpty()
+        if (style.isNotEmpty()) {
+            return style.map { m ->
+                // Tin trong nhóm có tên người gửi riêng; tên đó mới quyết định, không phải tên nhóm.
+                val text = m.text?.toString().orEmpty()
+                val sender = m.person?.name?.toString()?.takeIf { it.isNotBlank() } ?: title
+                ChatMessage(sender, text, m.timestamp.takeIf { it > 0 } ?: sbn.postTime, "$sender|${m.timestamp}|${text.hashCode()}")
+            }
+        }
+        val text = textOf(n)
+        return listOf(ChatMessage(title, text, sbn.postTime, "${sbn.key}|${sbn.postTime}|${text.hashCode()}"))
+    }
+
+    private fun handleChat(sbn: StatusBarNotification) {
+        val container = container
+        val enabled = container.settings.zaloBanks.value
+        if (enabled.isEmpty() || sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        val messages = chatMessages(sbn).mapNotNull { m -> ChatSender.bankOf(m.sender, m.text, enabled)?.let { it to m } }
+        if (messages.isEmpty()) return
+        container.scope.launch {
+            messages.forEach { (bank, m) ->
+                try {
+                    if (m.text == redactedText) {
+                        reportRedacted(bank, m.time)
+                    } else if (m.text.isNotBlank()) {
+                        container.ledger.ingest(
+                            RawNotificationEntity(
+                                packageName = ChatSender.ZALO, bank = bank, title = m.sender, text = m.text, postedAt = m.time,
+                                dedupKey = "${ChatSender.ZALO}|${m.key}",
+                            ),
+                        )
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Không xử lý được tin ngân hàng qua Zalo", e)
+                }
             }
         }
     }

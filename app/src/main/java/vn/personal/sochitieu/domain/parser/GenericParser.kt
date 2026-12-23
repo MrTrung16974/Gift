@@ -17,10 +17,10 @@ class GenericParser(private val zone: ZoneId = ZoneId.systemDefault()) : BankPar
     override fun parse(title: String, text: String, postedAt: Long): ParsedTransaction? {
         val full = Normalizer.normalize("$title\n$text", Normalizer.Form.NFC)
             .replace('\u00A0', ' ').replace('\u202F', ' ')
-        if (OTP.containsMatchIn(full)) return null
-
         val balanceMatch = BALANCE.find(full)
         val balance = balanceMatch?.let { parseAmount(it.groupValues[1]) }
+        // Có số dư thì là biến động thật, chỉ kèm lời dặn "không chia sẻ OTP".
+        if (balance == null && OTP.containsMatchIn(full)) return null
         val content = CONTENT.find(full)?.groupValues?.get(1)?.trim()?.trimEnd('|', ' ')
         // Phần nội dung do người chuyển tự gõ, nên không được dùng để tìm số tiền hay số dư.
         val head = CONTENT.find(full)?.let { full.removeRange(it.range) } ?: full
@@ -122,6 +122,8 @@ class GenericParser(private val zone: ZoneId = ZoneId.systemDefault()) : BankPar
         private val TIME_DATE = Regex("""(\d{1,2}):(\d{2})(?::(\d{2}))?[\s,\-]*(?:ngày|ngay)?\s*(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})""")
         private val DATE_TIME = Regex("""(?<!\d)(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})[\s,\-]*(?:lúc|luc)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?""")
         private val CENTS = Regex("""[.,]\d{2}$""")
+
+        fun mentionsOtp(text: String) = OTP.containsMatchIn(text)
 
         /** "1.234.567", "1,234,567" và "1,234,567.00" đều thành 1234567. */
         fun parseAmount(raw: String): Long? {
