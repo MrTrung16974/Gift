@@ -2,13 +2,20 @@ package vn.personal.sochitieu.ui
 
 import android.content.Intent
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -35,23 +42,53 @@ import vn.personal.sochitieu.domain.foldVietnamese
 fun BankSourcePicker() {
     val c = rememberContainer()
     val scope = rememberCoroutineScope()
+    val palette = LocalPalette.current
     val sources by observe { it.observeSources() }
     var picking by remember { mutableStateOf<Bank?>(null) }
 
-    Column {
-        Bank.entries.filter { it != Bank.OTHER }.forEach { bank ->
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        val mainBanks = Bank.entries.filter { it != Bank.OTHER }
+        mainBanks.forEachIndexed { idx, bank ->
             val chosen = sources.filter { it.bank == bank }
-            SettingRow(bank.label, chosen.joinToString { it.appLabel }.ifEmpty { "Chưa chọn" }) {
-                if (chosen.isEmpty()) OutlinedButton({ picking = bank }) { Text("Chọn app") }
-                else TextButton({ scope.launch { chosen.forEach { c.dao.deleteSource(it.packageName) } } }) { Text("Bỏ chọn") }
+            SettingRow(
+                title = bank.label,
+                detail = chosen.joinToString { it.appLabel }.ifEmpty { "Chưa liên kết app" },
+                icon = AppIcons.Bank,
+                iconTint = if (chosen.isNotEmpty()) palette.income else MaterialTheme.colorScheme.primary,
+            ) {
+                if (chosen.isEmpty()) {
+                    FilledTonalButton({ picking = bank }, shape = RoundedCornerShape(12.dp)) { Text("Chọn app") }
+                } else {
+                    TextButton({ scope.launch { chosen.forEach { c.dao.deleteSource(it.packageName) } } }) {
+                        Text("Bỏ chọn", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+            if (idx < mainBanks.lastIndex || sources.any { it.bank == Bank.OTHER }) {
+                HorizontalDivider(color = palette.subtleDivider)
             }
         }
-        sources.filter { it.bank == Bank.OTHER }.forEach { s ->
-            SettingRow(s.appLabel, "Ngân hàng hoặc ví khác") {
-                TextButton({ scope.launch { c.dao.deleteSource(s.packageName) } }) { Text("Bỏ chọn") }
+        val others = sources.filter { it.bank == Bank.OTHER }
+        others.forEachIndexed { idx, s ->
+            SettingRow(
+                title = s.appLabel,
+                detail = "Ngân hàng hoặc ví khác",
+                icon = AppIcons.Wallet,
+                iconTint = palette.income,
+            ) {
+                TextButton({ scope.launch { c.dao.deleteSource(s.packageName) } }) {
+                    Text("Bỏ chọn", color = MaterialTheme.colorScheme.error)
+                }
             }
+            if (idx < others.lastIndex) HorizontalDivider(color = palette.subtleDivider)
         }
-        TextButton({ picking = Bank.OTHER }) { Text("Thêm ngân hàng hoặc ví khác") }
+        OutlinedButton(
+            onClick = { picking = Bank.OTHER },
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            shape = RoundedCornerShape(14.dp),
+        ) {
+            Text("+ Thêm ngân hàng hoặc ví khác")
+        }
     }
 
     picking?.let { bank ->
@@ -79,19 +116,37 @@ private fun AppPicker(bank: Bank, taken: Set<String>, onDismiss: () -> Unit, onP
     var query by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
         confirmButton = { TextButton(onDismiss) { Text("Đóng") } },
-        title = { Text(if (bank == Bank.OTHER) "Chọn app" else "App của ${bank.label}") },
+        title = { Text(if (bank == Bank.OTHER) "Chọn ứng dụng" else "Chọn app ${bank.label}") },
         text = {
-            Column {
-                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Tìm app") })
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    query, { query = it },
+                    Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    leadingIcon = { Icon(AppIcons.Search, null, Modifier.size(18.dp)) },
+                    label = { Text("Tìm tên ứng dụng") },
+                )
                 val shown = apps.orEmpty().filter { it.packageName !in taken && query.foldVietnamese() in it.label.foldVietnamese() }
-                if (apps != null && shown.isEmpty()) Hint("Không tìm thấy app nào.", Modifier.padding(top = 16.dp))
+                if (apps == null) {
+                    Hint("Đang tải danh sách ứng dụng…", Modifier.padding(vertical = 12.dp))
+                } else if (shown.isEmpty()) {
+                    Hint("Không tìm thấy ứng dụng nào phù hợp.", Modifier.padding(vertical = 12.dp))
+                }
                 LazyColumn(Modifier.heightIn(max = 360.dp)) {
                     items(shown, key = { it.packageName }) { app ->
-                        Column(Modifier.fillMaxWidth().clickable { onPick(app) }.padding(vertical = 10.dp)) {
-                            Text(app.label)
-                            Hint(app.packageName)
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { onPick(app) }
+                                .padding(vertical = 10.dp),
+                        ) {
+                            Text(app.label, style = MaterialTheme.typography.bodyLarge)
+                            Hint(app.packageName, maxLines = 1)
                         }
+                        HorizontalDivider(color = LocalPalette.current.subtleDivider)
                     }
                 }
             }

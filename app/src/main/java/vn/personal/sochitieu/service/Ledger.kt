@@ -152,16 +152,84 @@ class Ledger(
     }
 
     /** Khoản đóng không qua thông báo ngân hàng (tiền mặt, ngân hàng khác). */
-    suspend fun payBillManually(bill: MonthlyBillEntity, month: Int, amount: Long, now: Long = System.currentTimeMillis()) = change {
+    suspend fun payBillManually(
+        bill: MonthlyBillEntity,
+        month: Int,
+        amount: Long,
+        bank: Bank = Bank.OTHER,
+        now: Long = System.currentTimeMillis(),
+    ) = change {
         insertAndMatch(
             TransactionEntity(
-                bank = Bank.OTHER, direction = Direction.OUT, type = TxType.EXPENSE, amount = amount, occurredAt = now, postedAt = now,
+                bank = bank, direction = Direction.OUT, type = TxType.EXPENSE, amount = amount, occurredAt = now, postedAt = now,
                 content = bill.name, categoryId = bill.categoryId ?: categoryFor(Direction.OUT, bill.name),
-                fingerprint = Deduplicator.fingerprint(Bank.OTHER, Direction.OUT, amount, bill.name),
+                fingerprint = Deduplicator.fingerprint(bank, Direction.OUT, amount, bill.name),
                 billId = bill.id, billMonth = month, billManual = true,
             ),
         )
         Unit
+    }
+
+    /** Cập nhật thông tin giao dịch (không phá cặp chuyển nội bộ đang liên kết). */
+    suspend fun updateTransaction(
+        id: Long,
+        bank: Bank,
+        direction: Direction,
+        amount: Long,
+        occurredAt: Long,
+        content: String,
+        categoryId: Long?,
+    ) = change {
+        val current = dao.transaction(id) ?: return@change
+        val cleanContent = content.trim()
+        val updated = if (current.type == TxType.TRANSFER) {
+            current.copy(occurredAt = occurredAt, content = cleanContent)
+        } else {
+            val nextType = direction.defaultType()
+            current.copy(
+                bank = bank,
+                direction = direction,
+                type = nextType,
+                amount = amount,
+                occurredAt = occurredAt,
+                content = cleanContent,
+                categoryId = if (nextType == TxType.EXPENSE) categoryId else null,
+                billId = if (nextType == TxType.EXPENSE) current.billId else null,
+                billMonth = if (nextType == TxType.EXPENSE) current.billMonth else null,
+                fingerprint = Deduplicator.fingerprint(bank, direction, amount, cleanContent),
+                needsReview = false,
+            )
+        }
+        dao.update(updated)
+    }
+
+    suspend fun updateCategory(category: CategoryEntity) = change {
+        dao.update(category.copy(name = category.name.trim()))
+    }
+
+    suspend fun deleteCategory(categoryId: Long) = change {
+        dao.budgets().filter { it.categoryId == categoryId }.forEach { b ->
+            alerts.cancel(b)
+            dao.deleteAlertState(b.id)
+        }
+        dao.clearCategoryOnTransactions(categoryId)
+        dao.clearCategoryOnBills(categoryId)
+        dao.deleteCategory(categoryId)
+    }
+
+    /** Áp dụng lại toàn bộ từ khóa cho các khoản chi chưa có danh mục. */
+    suspend fun recategorizeUncategorized(): Int = change {
+        val rules = dao.rules()
+        if (rules.isEmpty()) return@change 0
+        var count = 0
+        dao.transactions().filter { it.type == TxType.EXPENSE && it.categoryId == null }.forEach { tx ->
+            val matched = Categorizer.categorize(tx.content, rules)
+            if (matched != null) {
+                dao.update(tx.copy(categoryId = matched))
+                count++
+            }
+        }
+        count
     }
 
     private suspend fun linkPair(a: TransactionEntity, b: TransactionEntity, state: TransferState) {

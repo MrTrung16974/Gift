@@ -48,6 +48,12 @@ interface AppDao {
 
     // Danh mục
     @Insert suspend fun insert(category: CategoryEntity): Long
+    @Update suspend fun update(category: CategoryEntity)
+    @Query("DELETE FROM categories WHERE id = :id") suspend fun deleteCategory(id: Long)
+    @Query("UPDATE transactions SET categoryId = NULL WHERE categoryId = :categoryId")
+    suspend fun clearCategoryOnTransactions(categoryId: Long)
+    @Query("UPDATE monthly_bills SET categoryId = NULL WHERE categoryId = :categoryId")
+    suspend fun clearCategoryOnBills(categoryId: Long)
     @Query("SELECT * FROM categories ORDER BY id") fun observeCategories(): Flow<List<CategoryEntity>>
     @Query("SELECT * FROM categories") suspend fun categories(): List<CategoryEntity>
     @Insert suspend fun insert(rule: CategoryRuleEntity)

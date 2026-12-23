@@ -10,6 +10,20 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import kotlin.math.min
 
+enum class ThemeMode(val label: String) {
+    SYSTEM("Hệ thống"),
+    LIGHT("Sáng"),
+    DARK("Tối"),
+}
+
+enum class AccentTheme(val label: String) {
+    SAPPHIRE("Lam Ngọc"),
+    EMERALD("Lục Bảo"),
+    AMETHYST("Thiên Hà"),
+    AMBER("Hổ Phách"),
+    ROSE("Thạch Anh"),
+}
+
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
@@ -17,13 +31,61 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("onboarded", false)
         set(v) = prefs.edit { putBoolean("onboarded", v) }
 
+    private val reportTimeState = MutableStateFlow(prefs.getInt("report_hour", 21) to prefs.getInt("report_minute", 0))
+    val reportTime: StateFlow<Pair<Int, Int>> = reportTimeState
+
     var reportHour: Int
-        get() = prefs.getInt("report_hour", 21)
-        set(v) = prefs.edit { putInt("report_hour", v) }
+        get() = reportTimeState.value.first
+        set(v) {
+            prefs.edit { putInt("report_hour", v) }
+            reportTimeState.value = v to reportTimeState.value.second
+        }
 
     var reportMinute: Int
-        get() = prefs.getInt("report_minute", 0)
-        set(v) = prefs.edit { putInt("report_minute", v) }
+        get() = reportTimeState.value.second
+        set(v) {
+            prefs.edit { putInt("report_minute", v) }
+            reportTimeState.value = reportTimeState.value.first to v
+        }
+
+    private val themeModeState = MutableStateFlow(
+        ThemeMode.entries.find { it.name == prefs.getString("theme_mode", null) } ?: ThemeMode.SYSTEM,
+    )
+    val themeMode: StateFlow<ThemeMode> = themeModeState
+
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.edit { putString("theme_mode", mode.name) }
+        themeModeState.value = mode
+    }
+
+    private val accentThemeState = MutableStateFlow(
+        AccentTheme.entries.find { it.name == prefs.getString("accent_theme", null) } ?: AccentTheme.SAPPHIRE,
+    )
+    val accentTheme: StateFlow<AccentTheme> = accentThemeState
+
+    fun setAccentTheme(accent: AccentTheme) {
+        prefs.edit { putString("accent_theme", accent.name) }
+        accentThemeState.value = accent
+    }
+
+    private val displayNameState = MutableStateFlow(prefs.getString("display_name", "").orEmpty())
+    val displayName: StateFlow<String> = displayNameState
+
+    fun setDisplayName(name: String) {
+        val clean = name.trim().take(32)
+        prefs.edit { putString("display_name", clean) }
+        displayNameState.value = clean
+    }
+
+    private val hideAmountsState = MutableStateFlow(prefs.getBoolean("hide_amounts", false))
+    val hideAmounts: StateFlow<Boolean> = hideAmountsState
+
+    fun setHideAmounts(hidden: Boolean) {
+        prefs.edit { putBoolean("hide_amounts", hidden) }
+        hideAmountsState.value = hidden
+    }
+
+    fun toggleHideAmounts() = setHideAmounts(!hideAmountsState.value)
 
     /** Lúc báo cáo gần nhất được tạo, để báo cáo sau nhắc các giao dịch đến muộn. */
     var lastReportAt: Long
@@ -51,13 +113,17 @@ class Settings(context: Context) {
 
     val hasPin get() = prefs.contains("pin_hash")
 
+    /** Độ dài mã PIN khi được đặt mới; 0 với PIN cũ không lưu độ dài. */
+    val pinLength get() = prefs.getInt("pin_length", 0)
+
     fun setPin(pin: String?) = prefs.edit {
         if (pin == null) {
-            remove("pin_hash"); remove("pin_salt"); remove("biometric")
+            remove("pin_hash"); remove("pin_salt"); remove("pin_length"); remove("biometric")
         } else {
             val salt = ByteArray(16).also(SecureRandom()::nextBytes)
             putString("pin_salt", Base64.encodeToString(salt, Base64.NO_WRAP))
             putString("pin_hash", Base64.encodeToString(hash(pin, salt), Base64.NO_WRAP))
+            putInt("pin_length", pin.length)
         }
         remove("pin_fails"); remove("pin_locked_until")
     }

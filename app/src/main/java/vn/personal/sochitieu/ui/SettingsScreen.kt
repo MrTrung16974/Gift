@@ -6,20 +6,43 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,42 +56,82 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.work.ExistingWorkPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vn.personal.sochitieu.BuildConfig
+import vn.personal.sochitieu.data.AccentTheme
 import vn.personal.sochitieu.data.CategoryEntity
 import vn.personal.sochitieu.data.CategoryRuleEntity
 import vn.personal.sochitieu.data.OwnAccountEntity
+import vn.personal.sochitieu.data.ThemeMode
 import vn.personal.sochitieu.domain.BackupException
 import vn.personal.sochitieu.domain.SampleMasker
 import vn.personal.sochitieu.work.Work
 import java.time.LocalDate
 
 private enum class Page(val title: String) {
-    ROOT("Cài đặt"), SOURCES("Quyền và ngân hàng"), ACCOUNTS("Tài khoản của tôi"), RULES("Danh mục và từ khóa"), SAMPLES("Mẫu thông báo"), BACKUP("Sao lưu")
+    ROOT("Cài đặt"),
+    SOURCES("Quyền và ngân hàng"),
+    ACCOUNTS("Tài khoản của tôi"),
+    RULES("Danh mục và từ khóa"),
+    SAMPLES("Mẫu thông báo"),
+    BACKUP("Sao lưu & khôi phục"),
 }
 
 @Composable
 fun SettingsScreen(modifier: Modifier) {
     var page by rememberSaveable { mutableStateOf(Page.ROOT) }
     BackHandler(page != Page.ROOT) { page = Page.ROOT }
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        if (page != Page.ROOT) TextButton({ page = Page.ROOT }) { Text("‹ Cài đặt") }
-        Text(page.title, style = MaterialTheme.typography.headlineSmall)
-        when (page) {
-            Page.ROOT -> Root { page = it }
-            Page.SOURCES -> { RedactionHelp(); PermissionSteps(); SectionTitle("Ứng dụng ngân hàng"); BankSourcePicker() }
-            Page.ACCOUNTS -> OwnAccounts()
-            Page.RULES -> Rules()
-            Page.SAMPLES -> Samples()
-            Page.BACKUP -> BackupPage()
+
+    AnimatedContent(targetState = page, modifier = modifier.fillMaxSize(), label = "settings_page") { current ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (current != Page.ROOT) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    IconButton({ page = Page.ROOT }, Modifier.size(36.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Quay lại")
+                    }
+                    Text(current.title, style = MaterialTheme.typography.headlineSmall)
+                }
+            } else {
+                Column {
+                    Text(current.title, style = MaterialTheme.typography.headlineSmall)
+                    Hint("Tùy chỉnh trải nghiệm và bảo mật cho riêng bạn")
+                }
+            }
+
+            when (current) {
+                Page.ROOT -> Root { page = it }
+                Page.SOURCES -> {
+                    RedactionHelp()
+                    PermissionSteps()
+                    SectionTitle("Ứng dụng ngân hàng", Modifier.padding(top = 8.dp))
+                    GlassCard { BankSourcePicker() }
+                }
+                Page.ACCOUNTS -> OwnAccounts()
+                Page.RULES -> Rules()
+                Page.SAMPLES -> Samples()
+                Page.BACKUP -> BackupPage()
+            }
         }
     }
 }
@@ -77,62 +140,296 @@ fun SettingsScreen(modifier: Modifier) {
 @Composable
 private fun Root(open: (Page) -> Unit) {
     val context = LocalContext.current
-    val activity = LocalActivity.current as MainActivity
+    val activity = LocalActivity.current as? MainActivity
     val settings = rememberContainer().settings
+    val palette = LocalPalette.current
+
+    val themeMode by settings.themeMode.collectAsStateWithLifecycle()
+    val accentTheme by settings.accentTheme.collectAsStateWithLifecycle()
+    val displayName by settings.displayName.collectAsStateWithLifecycle()
+    val hideAmounts by settings.hideAmounts.collectAsStateWithLifecycle()
+    val reportTime by settings.reportTime.collectAsStateWithLifecycle()
+
     var pickTime by remember { mutableStateOf(false) }
+    var editingName by remember { mutableStateOf(false) }
     var settingPin by remember { mutableStateOf(false) }
+    var changingPin by remember { mutableStateOf(false) }
     var hasPin by remember { mutableStateOf(settings.hasPin) }
     var biometric by remember { mutableStateOf(settings.biometricEnabled) }
     var trust by remember { mutableStateOf(settings.trustGenericParser) }
 
-    listOf(
-        Page.SOURCES to "Quyền hệ thống và app ngân hàng được đọc",
-        Page.ACCOUNTS to "Giúp nhận ra chuyển khoản giữa các tài khoản của bạn",
-        Page.RULES to "Từ khóa để tự gắn nhãn khoản chi",
-        Page.SAMPLES to "Xem thông báo đã lưu và chia sẻ bản đã che",
-        Page.BACKUP to "Sao lưu và khôi phục file mã hóa",
-    ).forEach { (p, detail) -> SettingRow(p.title, detail, onClick = { open(p) }) { Text("›") } }
+    // 1. Thẻ Cá nhân hóa (Giao diện, Tông màu, Tên gọi, Quyền riêng tư)
+    GlassCard {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                IconSquircle(AppIcons.Palette, MaterialTheme.colorScheme.primary, size = 38.dp, iconSize = 19.dp)
+                Column {
+                    Text("Cá nhân hóa giao diện", style = MaterialTheme.typography.titleMedium)
+                    Hint("Tối ưu thẩm mỹ theo gu cá nhân của bạn")
+                }
+            }
 
-    SectionTitle("Báo cáo")
-    SettingRow("Giờ báo cáo hàng ngày", "Có thể trễ vài phút khi máy đang ngủ", onClick = { pickTime = true }) {
-        Text("%02d:%02d".format(settings.reportHour, settings.reportMinute))
-    }
-    SettingRow("Tính ngay giao dịch chưa xác nhận", "Tin kết quả của bộ đọc chung mà không cần bạn xem lại. Chỉ áp dụng cho giao dịch mới.") {
-        Switch(trust, { trust = it; settings.trustGenericParser = it })
+            // Chọn chế độ Sáng / Tối / Hệ thống
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                ThemeMode.entries.forEach { m ->
+                    val active = themeMode == m
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (active) palette.cardSurface else Color.Transparent)
+                            .clickable { settings.setThemeMode(m) }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            m.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+
+            // Chọn 5 tông màu lung linh
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Tông màu chủ đạo", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    AccentTheme.entries.forEach { accent ->
+                        val (start, end) = accent.previewColors()
+                        val selected = accentTheme == accent
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.clickable { settings.setAccentTheme(accent) },
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Brush.linearGradient(listOf(start, end)))
+                                    .then(
+                                        if (selected) Modifier.border(2.5.dp, MaterialTheme.colorScheme.onBackground, CircleShape)
+                                        else Modifier,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (selected) {
+                                    Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            Text(
+                                accent.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = palette.subtleDivider)
+
+            SettingRow(
+                title = "Tên lời chào cá nhân",
+                detail = displayName.ifBlank { "Chưa đặt · Chạm để thêm tên" },
+                icon = AppIcons.UserCard,
+                onClick = { editingName = true },
+            ) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
+            HorizontalDivider(color = palette.subtleDivider)
+
+            SettingRow(
+                title = "Ẩn số tiền (Chế độ riêng tư)",
+                detail = "Thay mọi số tiền thành •••••• đ khi dùng ở nơi đông người",
+                icon = if (hideAmounts) AppIcons.EyeOff else AppIcons.Eye,
+            ) {
+                Switch(hideAmounts, { settings.setHideAmounts(it) })
+            }
+        }
     }
 
-    SectionTitle("Khóa ứng dụng")
-    SettingRow("Khóa bằng mã PIN", "Chặn người khác mở giao diện. Quên PIN thì phải cài lại app và khôi phục từ bản sao lưu.") {
-        Switch(hasPin, { on ->
-            if (on) settingPin = true else { settings.setPin(null); hasPin = false; biometric = false; activity.updateSecureFlag() }
-        })
+    // 2. Ngân hàng & Tự động hóa
+    SectionTitle("Ngân hàng & Tự động hóa", Modifier.padding(top = 6.dp, bottom = 0.dp))
+    GlassCard {
+        val navItems = listOf(
+            Triple(Page.SOURCES, "Quyền hệ thống và app ngân hàng được đọc", AppIcons.Bank),
+            Triple(Page.ACCOUNTS, "Nhận diện chuyển khoản giữa các tài khoản của bạn", AppIcons.SwapHorizontal),
+            Triple(Page.RULES, "Quản lý danh mục và từ khóa tự gắn nhãn", AppIcons.Tag),
+            Triple(Page.SAMPLES, "Xem thông báo đã lưu và tạo bản đã che", AppIcons.DocumentText),
+        )
+        navItems.forEachIndexed { idx, (p, detail, icon) ->
+            SettingRow(p.title, detail, icon = icon, onClick = { open(p) }) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (idx < navItems.lastIndex) HorizontalDivider(color = palette.subtleDivider)
+        }
     }
-    if (hasPin && canUseBiometric(activity)) {
-        SettingRow("Mở khóa bằng vân tay") { Switch(biometric, { biometric = it; settings.biometricEnabled = it }) }
+
+    // 3. Báo cáo & Bộ đọc
+    SectionTitle("Báo cáo & Tự động tính", Modifier.padding(top = 6.dp, bottom = 0.dp))
+    GlassCard {
+        SettingRow(
+            title = "Giờ báo cáo hàng ngày",
+            detail = "Nhắc tổng kết thu chi và khoản sắp đến hạn",
+            icon = AppIcons.Bell,
+            onClick = { pickTime = true },
+        ) {
+            StatusPill("%02d:%02d".format(reportTime.first, reportTime.second), MaterialTheme.colorScheme.primary)
+        }
+        HorizontalDivider(color = palette.subtleDivider)
+        SettingRow(
+            title = "Tính ngay giao dịch chưa xác nhận",
+            detail = "Tin bộ đọc chung mà không cần chờ xác nhận (áp dụng cho giao dịch mới)",
+            icon = AppIcons.Sparkles,
+        ) {
+            Switch(trust, { trust = it; settings.trustGenericParser = it })
+        }
     }
+
+    // 4. Bảo mật & Dữ liệu
+    SectionTitle("Bảo mật & Sao lưu", Modifier.padding(top = 6.dp, bottom = 0.dp))
+    GlassCard {
+        SettingRow(
+            title = "Khóa ứng dụng bằng mã PIN",
+            detail = "Chặn chụp màn hình & ẩn ở đa nhiệm. Quên PIN cần cài lại và khôi phục từ bản sao lưu.",
+            icon = AppIcons.ShieldLock,
+        ) {
+            Switch(hasPin, { on ->
+                if (on) {
+                    settingPin = true
+                } else {
+                    settings.setPin(null)
+                    hasPin = false
+                    biometric = false
+                    activity?.updateSecureFlag()
+                }
+            })
+        }
+        if (hasPin) {
+            HorizontalDivider(color = palette.subtleDivider)
+            SettingRow(
+                title = "Đổi mã PIN",
+                detail = "Cập nhật mã PIN mới để mở khóa ứng dụng",
+                icon = AppIcons.EditPen,
+                onClick = { changingPin = true },
+            ) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (hasPin && activity != null && canUseBiometric(activity)) {
+            HorizontalDivider(color = palette.subtleDivider)
+            SettingRow(
+                title = "Mở khóa bằng vân tay / sinh trắc",
+                icon = AppIcons.Fingerprint,
+            ) {
+                Switch(biometric, { biometric = it; settings.biometricEnabled = it })
+            }
+        }
+        HorizontalDivider(color = palette.subtleDivider)
+        SettingRow(
+            title = Page.BACKUP.title,
+            detail = "Xuất hoặc khôi phục file sao lưu mã hóa AES-256",
+            icon = AppIcons.BackupCloud,
+            onClick = { open(Page.BACKUP) },
+        ) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+
     if (BuildConfig.DEBUG) {
-        SectionTitle("Debug")
-        TextButton({ Work.runReportNow(context) }) { Text("Chạy báo cáo ngay") }
+        GlassCard {
+            SettingRow("Chạy báo cáo ngay (Debug)", "Gửi ngay thông báo báo cáo ngày hôm nay", icon = AppIcons.Bell) {
+                FilledTonalButton({ Work.runReportNow(context) }, shape = RoundedCornerShape(12.dp)) { Text("Chạy") }
+            }
+        }
+    }
+
+    // Chân trang khẳng định quyền riêng tư offline
+    Text(
+        "Sổ Chi Tiêu v${BuildConfig.VERSION_NAME} · 100% Offline · Mã hóa SQLCipher",
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        textAlign = TextAlign.Center,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    if (editingName) {
+        var draft by remember { mutableStateOf(displayName) }
+        AlertDialog(
+            onDismissRequest = { editingName = false },
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("Tên lời chào cá nhân") },
+            text = {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    label = { Text("Tên của bạn") },
+                    placeholder = { Text("Để trống để dùng lời chào mặc định") },
+                )
+            },
+            confirmButton = {
+                Button({ settings.setDisplayName(draft); editingName = false }, shape = RoundedCornerShape(12.dp)) { Text("Lưu") }
+            },
+            dismissButton = { TextButton({ editingName = false }) { Text("Hủy") } },
+        )
     }
 
     if (pickTime) {
-        val state = rememberTimePickerState(settings.reportHour, settings.reportMinute, is24Hour = true)
+        val state = rememberTimePickerState(reportTime.first, reportTime.second, is24Hour = true)
         AlertDialog(
             onDismissRequest = { pickTime = false },
+            shape = RoundedCornerShape(24.dp),
             confirmButton = {
-                TextButton({
-                    settings.reportHour = state.hour; settings.reportMinute = state.minute
-                    Work.scheduleReport(context, settings, ExistingWorkPolicy.REPLACE)
-                    pickTime = false
-                }) { Text("Lưu") }
+                Button(
+                    onClick = {
+                        settings.reportHour = state.hour
+                        settings.reportMinute = state.minute
+                        Work.scheduleReport(context, settings, ExistingWorkPolicy.REPLACE)
+                        pickTime = false
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                ) { Text("Lưu") }
             },
             dismissButton = { TextButton({ pickTime = false }) { Text("Hủy") } },
             text = { TimePicker(state) },
         )
     }
+
     if (settingPin) {
-        SecretDialog("Đặt mã PIN", "Từ 4 chữ số.", min = 4, digits = true, repeat = true, onClose = { settingPin = false }) {
-            AppLock.locked = false; settings.setPin(it); hasPin = true; settingPin = false; activity.updateSecureFlag()
+        SecretDialog("Đặt mã PIN", "Nhập từ 4 đến 8 chữ số.", min = 4, digits = true, repeat = true, onClose = { settingPin = false }) {
+            AppLock.locked = false
+            settings.setPin(it)
+            hasPin = true
+            settingPin = false
+            activity?.updateSecureFlag()
+            context.toast("Đã bật khóa ứng dụng.")
+        }
+    }
+
+    if (changingPin) {
+        SecretDialog("Đổi mã PIN mới", "Nhập mã PIN mới từ 4 đến 8 chữ số.", min = 4, digits = true, repeat = true, onClose = { changingPin = false }) {
+            AppLock.locked = false
+            settings.setPin(it)
+            changingPin = false
+            context.toast("Đã cập nhật mã PIN mới.")
         }
     }
 }
@@ -145,32 +442,73 @@ private fun SecretDialog(title: String, hint: String, min: Int, digits: Boolean,
     val mismatch = repeat && second.isNotEmpty() && first != second
     AlertDialog(
         onDismissRequest = onClose,
+        shape = RoundedCornerShape(24.dp),
         title = { Text(title) },
-        confirmButton = { TextButton({ onDone(first) }, enabled = first.length >= min && (!repeat || first == second)) { Text("Tiếp tục") } },
+        confirmButton = {
+            Button(
+                onClick = { onDone(first) },
+                enabled = first.length >= min && (!repeat || first == second),
+                shape = RoundedCornerShape(12.dp),
+            ) { Text("Tiếp tục") }
+        },
         dismissButton = { TextButton(onClose) { Text("Hủy") } },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Hint(hint)
                 OutlinedTextField(
-                    first, { first = if (digits) digitsOnly(it) else it }, label = { Text(if (digits) "Mã PIN" else "Mật khẩu") },
-                    singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = options,
+                    value = first,
+                    onValueChange = { first = if (digits) digitsOnly(it).take(8) else it },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    label = { Text(if (digits) "Mã PIN" else "Mật khẩu") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = options,
                 )
-                if (repeat) OutlinedTextField(
-                    second, { second = if (digits) digitsOnly(it) else it }, label = { Text("Nhập lại") },
-                    singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = options,
-                    isError = mismatch, supportingText = { if (mismatch) Text("Hai lần nhập không giống nhau") },
-                )
+                if (repeat) {
+                    OutlinedTextField(
+                        value = second,
+                        onValueChange = { second = if (digits) digitsOnly(it).take(8) else it },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        label = { Text("Nhập lại") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = options,
+                        isError = mismatch,
+                        supportingText = { if (mismatch) Text("Hai lần nhập không giống nhau") },
+                    )
+                }
             }
         },
     )
 }
 
 @Composable
-private fun AddField(label: String, onAdd: (String) -> Unit) {
+private fun AddField(label: String, buttonText: String = "Thêm", onAdd: (String) -> Unit) {
     var value by rememberSaveable { mutableStateOf("") }
-    Column(Modifier.padding(top = 12.dp)) {
-        OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(label) })
-        TextButton({ onAdd(value.trim()); value = "" }, enabled = value.trim().length >= 2) { Text("Thêm") }
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = { value = it },
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            label = { Text(label) },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = LocalPalette.current.cardBorder,
+            ),
+        )
+        FilledTonalButton(
+            onClick = { onAdd(value.trim()); value = "" },
+            enabled = value.trim().length >= 2,
+            shape = RoundedCornerShape(14.dp),
+        ) { Text(buttonText) }
     }
 }
 
@@ -178,72 +516,247 @@ private fun AddField(label: String, onAdd: (String) -> Unit) {
 private fun OwnAccounts() {
     val c = rememberContainer()
     val scope = rememberCoroutineScope()
+    val palette = LocalPalette.current
     val accounts by observe { it.observeOwnAccounts() }
-    Hint(
-        "Nhập số tài khoản hoặc tên của bạn. Khi khoản trừ tiền có nhắc đến chúng, cảnh báo hạn mức được hoãn 60 giây để chờ thông báo cộng tiền.",
-        Modifier.padding(top = 8.dp),
-    )
-    AddField("Số tài khoản hoặc họ tên") { v -> scope.launch { c.dao.insert(OwnAccountEntity(value = v)) } }
-    accounts.forEach { a -> SettingRow(a.value) { TextButton({ scope.launch { c.dao.delete(a) } }) { Text("Xóa") } } }
+
+    GlassCard {
+        Hint("Nhập số tài khoản hoặc họ tên của bạn. Khi khoản trừ tiền có nhắc đến chúng, cảnh báo hạn mức được hoãn 60 giây để chờ thông báo cộng tiền tương ứng.")
+        Spacer(Modifier.height(10.dp))
+        AddField("Số tài khoản hoặc họ tên") { v -> scope.launch { c.dao.insert(OwnAccountEntity(value = v)) } }
+    }
+
+    if (accounts.isEmpty()) {
+        EmptyStateCard(
+            icon = AppIcons.SwapHorizontal,
+            title = "Chưa thêm tài khoản của bạn",
+            subtitle = "Thêm số tài khoản hoặc họ tên không dấu (ví dụ: NGUYEN VAN A) để app nhận diện chuyển nội bộ mượt hơn.",
+        )
+    } else {
+        GlassCard {
+            accounts.forEachIndexed { idx, a ->
+                SettingRow(a.value, icon = AppIcons.Bank) {
+                    IconButton({ scope.launch { c.dao.delete(a) } }) {
+                        Icon(AppIcons.Trash, "Xóa", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                    }
+                }
+                if (idx < accounts.lastIndex) HorizontalDivider(color = palette.subtleDivider)
+            }
+        }
+    }
 }
 
 @Composable
 private fun Rules() {
     val c = rememberContainer()
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val palette = LocalPalette.current
     val categories by observe { it.observeCategories() }
     val rules by observe { it.observeRules() }
     var selected by rememberSaveable { mutableStateOf<Long?>(null) }
+    var editingCat by remember { mutableStateOf<CategoryEntity?>(null) }
+    var deletingCat by remember { mutableStateOf<CategoryEntity?>(null) }
+
     val category = categories.find { it.id == selected } ?: categories.firstOrNull()
 
-    Hint("Nội dung giao dịch có từ khóa nào thì được gắn danh mục đó. Không phân biệt dấu và hoa thường; chỉ áp dụng cho giao dịch mới.", Modifier.padding(vertical = 8.dp))
-    if (category != null) {
-        Choices(categories, category, { it.name }) { selected = it.id }
-        if (category.isBill) Hint("Khoản thuộc danh mục này hiện ở mục hóa đơn trong báo cáo.")
-        AddField("Từ khóa cho ${category.name}") { v -> scope.launch { c.dao.insert(CategoryRuleEntity(keyword = v, categoryId = category.id)) } }
-        rules.filter { it.categoryId == category.id }.forEach { r ->
-            SettingRow(r.keyword) { TextButton({ scope.launch { c.dao.delete(r) } }) { Text("Xóa") } }
+    GlassCard {
+        Hint("Nội dung giao dịch chứa từ khóa nào sẽ tự động được gắn danh mục đó (không phân biệt dấu và hoa thường).")
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = {
+                scope.launch {
+                    val updated = c.ledger.recategorizeUncategorized()
+                    context.toast(if (updated > 0) "Đã tự phân loại thêm $updated giao dịch." else "Không có giao dịch chưa phân loại nào khớp từ khóa.")
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+        ) {
+            Text("Áp dụng từ khóa cho giao dịch cũ chưa phân loại")
         }
     }
-    SectionTitle("Danh mục mới")
-    AddField("Tên danh mục") { v -> scope.launch { selected = c.dao.insert(CategoryEntity(name = v)) } }
+
+    if (category != null) {
+        Choices(categories, category, { it.name }) { selected = it.id }
+
+        GlassCard {
+            val visual = categoryVisual(category.name, palette, category.isBill)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconSquircle(visual.icon, visual.color, size = 40.dp, iconSize = 18.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(category.name, style = MaterialTheme.typography.titleMedium)
+                    Hint(if (category.isBill) "Hiện trong mục Hóa đơn của báo cáo" else "Danh mục chi tiêu thường")
+                }
+                IconButton({ editingCat = category }) { Icon(AppIcons.EditPen, "Sửa danh mục", Modifier.size(18.dp)) }
+                if (categories.size > 1) {
+                    IconButton({ deletingCat = category }) {
+                        Icon(AppIcons.Trash, "Xóa danh mục", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            AddField("Từ khóa cho ${category.name}") { v ->
+                scope.launch { c.dao.insert(CategoryRuleEntity(keyword = v, categoryId = category.id)) }
+            }
+
+            val catRules = rules.filter { it.categoryId == category.id }
+            if (catRules.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                catRules.forEachIndexed { idx, r ->
+                    SettingRow(r.keyword) {
+                        IconButton({ scope.launch { c.dao.delete(r) } }) {
+                            Icon(AppIcons.Trash, "Xóa từ khóa", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(17.dp))
+                        }
+                    }
+                    if (idx < catRules.lastIndex) HorizontalDivider(color = palette.subtleDivider)
+                }
+            } else {
+                Hint("Chưa có từ khóa nào cho danh mục này.", Modifier.padding(top = 10.dp))
+            }
+        }
+    }
+
+    GlassCard {
+        Text("Tạo danh mục mới", style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(8.dp))
+        AddField("Tên danh mục mới") { v -> scope.launch { selected = c.dao.insert(CategoryEntity(name = v)) } }
+    }
+
+    editingCat?.let { cat ->
+        var name by remember(cat) { mutableStateOf(cat.name) }
+        var isBill by remember(cat) { mutableStateOf(cat.isBill) }
+        AlertDialog(
+            onDismissRequest = { editingCat = null },
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("Sửa danh mục") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        label = { Text("Tên danh mục") },
+                    )
+                    SettingRow("Đánh dấu là nhóm Hóa đơn", "Liệt kê vào mục hóa đơn trong báo cáo ngày") {
+                        Switch(isBill, { isBill = it })
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        editingCat = null
+                        scope.launch { c.ledger.updateCategory(cat.copy(name = name, isBill = isBill)) }
+                    },
+                    enabled = name.trim().length >= 2,
+                    shape = RoundedCornerShape(12.dp),
+                ) { Text("Lưu") }
+            },
+            dismissButton = { TextButton({ editingCat = null }) { Text("Hủy") } },
+        )
+    }
+
+    deletingCat?.let { cat ->
+        ConfirmDeleteDialog(
+            title = "Xóa danh mục ${cat.name}?",
+            message = "Các từ khóa và hạn mức gắn với danh mục này sẽ bị xóa; các giao dịch đã ghi vẫn giữ nguyên và chuyển về Chưa phân loại.",
+            onDismiss = { deletingCat = null },
+            onConfirm = {
+                deletingCat = null
+                scope.launch {
+                    c.ledger.deleteCategory(cat.id)
+                    if (selected == cat.id) selected = null
+                }
+            },
+        )
+    }
 }
 
 @Composable
 private fun Samples() {
     val c = rememberContainer()
     val context = LocalContext.current
+    val palette = LocalPalette.current
     val raws by observe { it.observeRaw() }
     var draft by rememberSaveable { mutableStateOf<String?>(null) }
 
-    Hint("Thông báo từ app ngân hàng đã chọn, tự xóa sau 14 ngày. Bản đã che dùng để viết bộ đọc chính xác cho từng ngân hàng.", Modifier.padding(vertical = 8.dp))
+    GlassCard {
+        Hint("Thông báo từ app ngân hàng đã chọn được giữ tạm 14 ngày để hỗ trợ viết bộ đọc chính xác hơn cho từng ngân hàng.")
+    }
+
     val current = draft
     if (current != null) {
-        Text("Hãy đọc kỹ trước khi chia sẻ. Việc che tự động có thể bỏ sót tên người khác hoặc thông tin trong nội dung.")
-        OutlinedTextField(current, { draft = it }, Modifier.fillMaxWidth().padding(vertical = 12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({
-                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, current), "Chia sẻ mẫu đã che"))
-            }) { Text("Chia sẻ") }
-            TextButton({ draft = null }) { Text("Hủy") }
+        GlassCard {
+            Text(
+                "Hãy đọc kỹ trước khi chia sẻ. Việc che tự động có thể bỏ sót tên người khác hoặc thông tin riêng tư trong nội dung.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.warning,
+                fontWeight = FontWeight.Medium,
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = current,
+                onValueChange = { draft = it },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        context.startActivity(
+                            Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, current), "Chia sẻ mẫu đã che"),
+                        )
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                ) { Text("Chia sẻ") }
+                TextButton({ draft = null }) { Text("Hủy") }
+            }
         }
         return
     }
-    if (raws.isEmpty()) { Hint("Chưa có thông báo nào."); return }
-    Button({
-        c.scope.launch {
-            val masker = SampleMasker(c.dao.ownAccounts().map { it.value })
-            val text = raws.distinctBy { it.title to it.text }.take(60).joinToString("\n\n") { r ->
-                "### ${r.bank.name} | ${r.packageName} | ${if (r.parsed) "đọc được" else "chưa đọc được"}\nTITLE: ${masker.mask(r.title)}\nTEXT: ${masker.mask(r.text)}"
+
+    if (raws.isEmpty()) {
+        EmptyStateCard(
+            icon = AppIcons.DocumentText,
+            title = "Chưa có thông báo mẫu nào",
+            subtitle = "Khi có thông báo từ app ngân hàng bạn đã chọn, chúng sẽ xuất hiện tại đây.",
+        )
+        return
+    }
+
+    Button(
+        onClick = {
+            c.scope.launch {
+                val masker = SampleMasker(c.dao.ownAccounts().map { it.value })
+                val text = raws.distinctBy { it.title to it.text }.take(60).joinToString("\n\n") { r ->
+                    "### ${r.bank.name} | ${r.packageName} | ${if (r.parsed) "đọc được" else "chưa đọc được"}\nTITLE: ${masker.mask(r.title)}\nTEXT: ${masker.mask(r.text)}"
+                }
+                withContext(Dispatchers.Main) { draft = text }
             }
-            withContext(Dispatchers.Main) { draft = text }
-        }
-    }) { Text("Tạo bản đã che") }
+        },
+        modifier = Modifier.fillMaxWidth().height(48.dp),
+        shape = RoundedCornerShape(14.dp),
+    ) { Text("Tạo bản đã che để chia sẻ") }
+
     raws.take(100).forEach { r ->
-        Column(Modifier.padding(vertical = 10.dp)) {
-            Hint("${r.bank.label} · ${dateTimeText(r.postedAt)} · ${if (r.parsed) "đọc được" else "chưa đọc được"}")
-            if (r.title.isNotBlank()) Text(r.title, style = MaterialTheme.typography.titleSmall)
-            Text(r.text)
+        GlassCard {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Hint("${r.bank.label} · ${dateTimeText(r.postedAt)}")
+                StatusPill(
+                    text = if (r.parsed) "Đã đọc" else "Chưa đọc",
+                    color = if (r.parsed) palette.income else palette.warning,
+                )
+            }
+            if (r.title.isNotBlank()) Text(r.title, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.titleSmall)
+            Text(r.text, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -260,7 +773,14 @@ private fun BackupPage() {
     fun run(done: String, block: suspend () -> Unit) {
         busy = true
         c.scope.launch {
-            val message = try { block(); done } catch (e: BackupException) { e.message!! } catch (_: Exception) { "Không thực hiện được. Dữ liệu hiện tại không bị thay đổi." }
+            val message = try {
+                block()
+                done
+            } catch (e: BackupException) {
+                e.message!!
+            } catch (_: Exception) {
+                "Không thực hiện được. Dữ liệu hiện tại không bị thay đổi."
+            }
             withContext(Dispatchers.Main) { busy = false; context.toast(message) }
         }
     }
@@ -268,25 +788,65 @@ private fun BackupPage() {
     val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val secret = password
         password = null
-        if (uri != null && secret != null) run("Đã sao lưu.") { c.backup.export(uri, secret.toCharArray()) }
+        if (uri != null && secret != null) run("Đã tạo bản sao lưu thành công.") { c.backup.export(uri, secret.toCharArray()) }
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { restoreFrom = it }
+
     LaunchedEffect(password) {
-        if (password != null) { AppLock.awaitingResult = true; create.launch("so-chi-tieu-${LocalDate.now()}.sctbackup") }
+        if (password != null) {
+            AppLock.awaitingResult = true
+            create.launch("so-chi-tieu-${LocalDate.now()}.sctbackup")
+        }
     }
 
-    Hint("File gồm giao dịch, hạn mức, khoản hàng tháng, danh mục và ảnh hóa đơn, được mã hóa bằng mật khẩu bạn đặt. Quên mật khẩu thì không thể khôi phục.", Modifier.padding(vertical = 8.dp))
-    Button({ askExport = true }, enabled = !busy) { Text("Tạo bản sao lưu") }
-    TextButton({ AppLock.awaitingResult = true; pick.launch(arrayOf("*/*")) }, enabled = !busy) { Text("Khôi phục từ file") }
-    if (busy) Hint("Đang xử lý…")
-
-    if (askExport) SecretDialog("Mật khẩu sao lưu", "Từ 8 ký tự.", min = 8, digits = false, repeat = true, onClose = { askExport = false }) {
-        askExport = false; password = it
+    HeroBannerCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(AppIcons.ShieldLock, null, tint = Color.White, modifier = Modifier.size(24.dp))
+                Text("Sao lưu mã hóa AES-256-GCM", style = MaterialTheme.typography.titleMedium, color = Color.White)
+            }
+            Text(
+                "Gồm toàn bộ giao dịch, hạn mức, khoản định kỳ, danh mục, từ khóa và ảnh hóa đơn. Mật khẩu không được lưu lại nên quên mật khẩu sẽ không thể khôi phục.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.88f),
+            )
+        }
     }
+
+    GlassCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = { askExport = true },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Icon(AppIcons.BackupCloud, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(if (busy) "Đang xử lý…" else "Tạo bản sao lưu mới")
+            }
+            OutlinedButton(
+                onClick = { AppLock.awaitingResult = true; pick.launch(arrayOf("*/*")) },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Text("Khôi phục từ file .sctbackup")
+            }
+        }
+    }
+
+    if (askExport) {
+        SecretDialog("Mật khẩu sao lưu", "Đặt mật khẩu từ 8 ký tự trở lên.", min = 8, digits = false, repeat = true, onClose = { askExport = false }) {
+            askExport = false
+            password = it
+        }
+    }
+
     restoreFrom?.let { uri ->
-        SecretDialog("Khôi phục dữ liệu", "Toàn bộ dữ liệu hiện có trong app sẽ bị thay thế bằng bản sao lưu.", min = 1, digits = false, repeat = false, onClose = { restoreFrom = null }) {
+        SecretDialog("Khôi phục dữ liệu", "Toàn bộ dữ liệu hiện có trong app sẽ được thay thế bằng bản sao lưu.", min = 1, digits = false, repeat = false, onClose = { restoreFrom = null }) {
             restoreFrom = null
-            run("Đã khôi phục dữ liệu.") { c.backup.restore(uri, it.toCharArray()); c.alerts.evaluate() }
+            run("Đã khôi phục dữ liệu thành công.") { c.backup.restore(uri, it.toCharArray()); c.alerts.evaluate() }
         }
     }
 }

@@ -20,6 +20,38 @@ fun formatVnd(amount: Long): String {
     return (if (amount < 0) "-" else "") + grouped + " đ"
 }
 
+/** Định dạng ngắn gọn cho trục biểu đồ hoặc nhãn hẹp: 1,5 tr / 250k / 500 đ. */
+fun formatVndCompact(amount: Long): String {
+    val sign = if (amount < 0) "-" else ""
+    val abs = kotlin.math.abs(amount)
+    return when {
+        abs >= 1_000_000_000L -> {
+            val v = abs / 100_000_000L
+            val whole = v / 10
+            val frac = v % 10
+            if (frac == 0L) "${sign}${whole} tỷ" else "${sign}${whole},${frac} tỷ"
+        }
+        abs >= 1_000_000L -> {
+            val v = abs / 100_000L
+            val whole = v / 10
+            val frac = v % 10
+            if (frac == 0L) "${sign}${whole} tr" else "${sign}${whole},${frac} tr"
+        }
+        abs >= 1_000L -> "${sign}${abs / 1_000L}k"
+        else -> "${sign}${abs} đ"
+    }
+}
+
+/** Nhóm chữ số bằng dấu chấm hàng nghìn khi nhập tiền: "1500000" -> "1.500.000". */
+fun formatDigitsGrouped(digits: String): String {
+    if (digits.isEmpty()) return ""
+    return digits.reversed().chunked(3).joinToString(".").reversed()
+}
+
+/** Ẩn số tiền khi bật chế độ riêng tư. */
+fun displayVnd(amount: Long, hidden: Boolean, signedPrefix: String = ""): String =
+    if (hidden) "•••••• đ" else "$signedPrefix${formatVnd(amount)}"
+
 /** Khớp nguyên từ, để "BE" không khớp trong "BEN THANH". Cả hai tham số đã foldVietnamese. */
 fun containsWord(haystack: String, needle: String): Boolean {
     if (needle.isEmpty()) return false

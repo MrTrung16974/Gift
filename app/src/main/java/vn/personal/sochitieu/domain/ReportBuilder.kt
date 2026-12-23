@@ -3,6 +3,7 @@ package vn.personal.sochitieu.domain
 import vn.personal.sochitieu.data.CategoryEntity
 import vn.personal.sochitieu.data.TransactionEntity
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 
 data class TransferPair(val out: TransactionEntity?, val into: TransactionEntity?) {
@@ -20,6 +21,24 @@ data class DailyReport(
 )
 
 data class DayTotal(val date: LocalDate, val income: Long, val expense: Long)
+
+/** Tổng quan thu chi của một tháng và so sánh với tháng liền trước. */
+data class MonthlyOverview(
+    val month: YearMonth,
+    val income: Long,
+    val expense: Long,
+    val prevExpense: Long,
+    val txCount: Int,
+    val reviewCount: Int,
+) {
+    val net: Long get() = income - expense
+
+    /** Tỷ lệ tiết kiệm (% của thu), null nếu chưa có thu nhập trong tháng. */
+    val savingsRate: Int? get() = if (income > 0) ((income - expense) * 100 / income).toInt() else null
+
+    /** Biến động chi tiêu so với tháng trước (%), null nếu tháng trước chưa có chi. */
+    val expenseDeltaPercent: Int? get() = if (prevExpense > 0) ((expense - prevExpense) * 100 / prevExpense).toInt() else null
+}
 
 object ReportBuilder {
     fun incomeOf(tx: TransactionEntity) = if (tx.type == TxType.INCOME && !tx.needsReview) tx.amount else 0
@@ -61,4 +80,21 @@ object ReportBuilder {
             .map { (id, list) -> id to list.sumOf(BudgetCalculator::spentOf) }
             .filter { it.second > 0 }
             .sortedByDescending { it.second }
+
+    fun monthlyOverview(month: YearMonth, all: List<TransactionEntity>, zone: ZoneId): MonthlyOverview {
+        val currentRange = BudgetCalculator.range(BudgetPeriod.MONTH, month.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli(), zone)
+        val prevMonth = month.minusMonths(1)
+        val prevRange = BudgetCalculator.range(BudgetPeriod.MONTH, prevMonth.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli(), zone)
+        val currentTxs = all.filter { it.occurredAt in currentRange }
+        val prevExpense = all.filter { it.occurredAt in prevRange }.sumOf(BudgetCalculator::spentOf)
+        val visibleCount = currentTxs.count { it.type != TxType.TRANSFER || it.direction == Direction.OUT }
+        return MonthlyOverview(
+            month = month,
+            income = currentTxs.sumOf(::incomeOf),
+            expense = currentTxs.sumOf(BudgetCalculator::spentOf),
+            prevExpense = prevExpense,
+            txCount = visibleCount,
+            reviewCount = currentTxs.count { it.needsReview },
+        )
+    }
 }

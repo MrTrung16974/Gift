@@ -1,22 +1,27 @@
 package vn.personal.sochitieu.ui
 
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -24,9 +29,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import vn.personal.sochitieu.container
+import vn.personal.sochitieu.domain.MonthlyBills
 import vn.personal.sochitieu.service.BankNotificationListener
+import java.time.LocalDate
 
 /** Trạng thái khóa giao diện, sống cùng tiến trình để xoay màn hình không làm mất. */
 object AppLock {
@@ -42,13 +54,36 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         updateSecureFlag()
         setContent {
-            AppTheme {
-                var onboarded by remember { mutableStateOf(container.settings.onboarded) }
-                when {
+            val settings = container.settings
+            val themeMode by settings.themeMode.collectAsStateWithLifecycle()
+            val accentTheme by settings.accentTheme.collectAsStateWithLifecycle()
+            val hideAmounts by settings.hideAmounts.collectAsStateWithLifecycle()
+            val dark = resolveDarkTheme(themeMode)
+
+            DisposableEffect(dark) {
+                val style = if (dark) {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                onDispose {}
+            }
+
+            AppTheme(themeMode = themeMode, accentTheme = accentTheme, hideAmounts = hideAmounts) {
+                var onboarded by remember { mutableStateOf(settings.onboarded) }
+                val stage = when {
                     // Đọc locked trước: hasPin không phải state, nếu đứng trước thì Compose sẽ không theo dõi locked.
-                    AppLock.locked && container.settings.hasPin -> LockScreen(this) { AppLock.locked = false }
-                    !onboarded -> OnboardingScreen { container.settings.onboarded = true; onboarded = true }
-                    else -> MainScreen()
+                    AppLock.locked && settings.hasPin -> 0
+                    !onboarded -> 1
+                    else -> 2
+                }
+                Crossfade(targetState = stage, label = "app_stage") { current ->
+                    when (current) {
+                        0 -> LockScreen(this) { AppLock.locked = false }
+                        1 -> OnboardingScreen { settings.onboarded = true; onboarded = true }
+                        else -> MainScreen()
+                    }
                 }
             }
         }
@@ -75,23 +110,77 @@ class MainActivity : FragmentActivity() {
 @Composable
 private fun MainScreen() {
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    val txs by observe { it.observeTransactions() }
+    val bills by observe { it.observeBills() }
+    val reviewCount = remember(txs) { txs.count { it.needsReview } }
+    val attentionBills = remember(bills, txs) {
+        MonthlyBills.needingAttention(bills, txs, LocalDate.now()).size
+    }
+
     val tabs = listOf(
-        "Giao dịch" to Icons.AutoMirrored.Filled.List, "Hạn mức" to Icons.Default.ShoppingCart,
-        "Hàng tháng" to Icons.Default.CheckCircle,
-        "Báo cáo" to Icons.Default.DateRange, "Cài đặt" to Icons.Default.Settings,
+        Triple("Sổ chi", AppIcons.Wallet, reviewCount),
+        Triple("Hạn mức", AppIcons.Target, 0),
+        Triple("Định kỳ", AppIcons.CalendarCheck, attentionBills),
+        Triple("Báo cáo", AppIcons.ChartBar, 0),
+        Triple("Cài đặt", AppIcons.Sliders, 0),
     )
+
+    val palette = LocalPalette.current
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            NavigationBar {
-                tabs.forEachIndexed { i, (label, icon) ->
-                    NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, null) }, label = { Text(label) })
+            Column {
+                HorizontalDivider(thickness = 0.8.dp, color = palette.cardBorder)
+                NavigationBar(
+                    containerColor = palette.cardSurface,
+                    tonalElevation = 0.dp,
+                ) {
+                    tabs.forEachIndexed { i, (label, icon, badgeCount) ->
+                        val selected = tab == i
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = { tab = i },
+                            icon = {
+                                BadgedBox(
+                                    badge = {
+                                        if (badgeCount > 0) {
+                                            Badge(
+                                                containerColor = if (i == 2) palette.critical else MaterialTheme.colorScheme.primary,
+                                                contentColor = Color.White,
+                                            ) {
+                                                Text(if (badgeCount > 9) "9+" else badgeCount.toString())
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    Icon(icon, label, modifier = Modifier.size(22.dp))
+                                }
+                            },
+                            label = {
+                                Text(
+                                    label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (palette.isDark) 0.7f else 0.9f),
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                        )
+                    }
                 }
             }
         },
     ) { padding ->
         val m = Modifier.padding(padding)
         when (tab) {
-            0 -> HistoryScreen(m)
+            0 -> HistoryScreen(m, onOpenBills = { tab = 2 })
             1 -> BudgetScreen(m)
             2 -> BillsScreen(m)
             3 -> ReportScreen(m)

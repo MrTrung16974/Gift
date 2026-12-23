@@ -21,10 +21,14 @@ import vn.personal.sochitieu.domain.SampleMasker
 import vn.personal.sochitieu.domain.TransferMatcher
 import vn.personal.sochitieu.domain.TransferMatcher.Result
 import vn.personal.sochitieu.domain.TxType
+import vn.personal.sochitieu.domain.displayVnd
+import vn.personal.sochitieu.domain.formatDigitsGrouped
+import vn.personal.sochitieu.domain.formatVndCompact
 import vn.personal.sochitieu.domain.parser.ParsedTransaction
 import vn.personal.sochitieu.work.Work
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.YearMonth
 import java.time.ZonedDateTime
 
 class DomainTest {
@@ -150,5 +154,33 @@ class DomainTest {
         listOf("0123456789", "50,000", "1,234,567", "Trần Văn Bình", "NGUYEN VAN C", "26356987654").forEach { assertFalse(it, it in masked) }
         assertTrue("22/12/26 10:00" in masked)
         assertTrue(Regex("""GD: -\d\d,\d{3}VND""").containsMatchIn(masked))
+    }
+
+    @Test fun formattingAndPrivacyMasking() {
+        assertEquals("1.500.000", formatDigitsGrouped("1500000"))
+        assertEquals("500", formatDigitsGrouped("500"))
+        assertEquals("1,5 tr", formatVndCompact(1_500_000))
+        assertEquals("2 tr", formatVndCompact(2_000_000))
+        assertEquals("250k", formatVndCompact(250_000))
+        assertEquals("500 đ", formatVndCompact(500))
+        assertEquals("•••••• đ", displayVnd(500_000, hidden = true, signedPrefix = "-"))
+        assertEquals("-500.000 đ", displayVnd(500_000, hidden = false, signedPrefix = "-"))
+    }
+
+    @Test fun monthlyOverviewComputesNetSavingsAndDelta() {
+        val txs = listOf(
+            tx(1, direction = Direction.IN, amount = 10_000_000, time = at("2026-12-05T09:00:00")),
+            tx(2, amount = 4_000_000, time = at("2026-12-10T12:00:00")),
+            tx(3, amount = 5_000_000, time = at("2026-11-15T12:00:00")),
+            tx(4, amount = 100_000, time = at("2026-12-12T12:00:00"), review = true),
+        )
+        val m = ReportBuilder.monthlyOverview(YearMonth.of(2026, 12), txs, ZONE)
+        assertEquals(10_000_000L, m.income)
+        assertEquals(4_000_000L, m.expense)
+        assertEquals(6_000_000L, m.net)
+        assertEquals(60, m.savingsRate)
+        assertEquals(-20, m.expenseDeltaPercent)
+        assertEquals(3, m.txCount)
+        assertEquals(1, m.reviewCount)
     }
 }
