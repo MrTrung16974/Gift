@@ -10,6 +10,7 @@ import vn.personal.sochitieu.data.Backup
 import vn.personal.sochitieu.data.ReceiptStore
 import vn.personal.sochitieu.data.Settings
 import vn.personal.sochitieu.service.AlertManager
+import vn.personal.sochitieu.service.CategoryAsker
 import vn.personal.sochitieu.service.Ledger
 import vn.personal.sochitieu.service.Notifications
 import vn.personal.sochitieu.work.Work
@@ -22,7 +23,8 @@ class AppContainer(context: Context) {
     val dao by lazy { db.dao() }
     val receipts by lazy { ReceiptStore(context) }
     val alerts by lazy { AlertManager(context, dao) }
-    val ledger by lazy { Ledger(context, db, settings, alerts, receipts, scope) }
+    val asker by lazy { CategoryAsker(context, dao) }
+    val ledger by lazy { Ledger(context, db, settings, alerts, asker, receipts, scope) }
     val backup by lazy { Backup(context, db, receipts) }
 }
 
@@ -37,6 +39,7 @@ class App : Application() {
             container.ledger.seedCategories()
             container.ledger.settlePending()
             container.ledger.reclassifyOnce()
+            container.ledger.labelOldCategories()
         }
     }
 }

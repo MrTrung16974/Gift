@@ -78,10 +78,13 @@ import vn.personal.sochitieu.data.MonthlyBillEntity
 import vn.personal.sochitieu.data.TransactionEntity
 import vn.personal.sochitieu.domain.Bank
 import vn.personal.sochitieu.domain.BudgetCalculator
+import vn.personal.sochitieu.domain.CategorySource
 import vn.personal.sochitieu.domain.Deduplicator
 import vn.personal.sochitieu.domain.Direction
 import vn.personal.sochitieu.domain.MonthlyBills
 import vn.personal.sochitieu.domain.ReportBuilder
+import vn.personal.sochitieu.domain.displayVnd
+import vn.personal.sochitieu.domain.Savings
 import vn.personal.sochitieu.domain.TransferMatcher
 import vn.personal.sochitieu.domain.TransferState
 import vn.personal.sochitieu.domain.TxType
@@ -131,6 +134,10 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}) {
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var openId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val requested = OpenRequest.txId
+    LaunchedEffect(requested, txs) {
+        if (requested != null && txs.any { it.id == requested }) { openId = requested; OpenRequest.txId = null }
+    }
     var editingTx by remember { mutableStateOf<TransactionEntity?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
 
@@ -158,6 +165,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}) {
     val monthlyOverview = remember(txs, viewedMonth) { ReportBuilder.monthlyOverview(viewedMonth, txs, zone) }
     val allIncome = remember(txs) { txs.sumOf(ReportBuilder::incomeOf) }
     val allExpense = remember(txs) { txs.sumOf(BudgetCalculator::spentOf) }
+    val allSetAside = remember(txs) { Savings.setAside(txs) }
 
     val shown = remember(txs, filter, selectedMonth, allMonths, query, categoryMap, billMap) {
         val q = query.foldVietnamese()
@@ -251,7 +259,8 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}) {
             item(key = "hero_dashboard") {
                 val shownExpense = if (allMonths) allExpense else monthlyOverview.expense
                 val shownIncome = if (allMonths) allIncome else monthlyOverview.income
-                val shownNet = shownIncome - shownExpense
+                val shownSetAside = if (allMonths) allSetAside else monthlyOverview.setAside
+                val shownNet = shownIncome - shownExpense - shownSetAside
                 HeroBannerCard {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Row(
@@ -321,6 +330,13 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}) {
                                 icon = if (shownNet >= 0) AppIcons.Sparkles else AppIcons.ArrowUpRight,
                                 accent = if (shownNet >= 0) Color(0xFFBAE6FD) else Color(0xFFFDA4AF),
                                 modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (shownSetAside > 0) {
+                            Text(
+                                "Chênh lệch đã trừ ${displayVnd(shownSetAside, LocalHideAmounts.current)} gửi tiết kiệm.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.78f),
                             )
                         }
                     }
@@ -957,6 +973,17 @@ private fun TransactionDetailSheet(
                         selected = categories.find { it.id == tx.categoryId },
                         label = { it?.name ?: "Chưa phân loại" },
                     ) { scope.launch { c.ledger.setCategory(tx.id, it?.id) } }
+                    if (tx.payee.isNotEmpty()) Hint("Người nhận: ${tx.payee.replace("|", " · ")}", Modifier.padding(top = 8.dp))
+                    if (tx.categorySource == CategorySource.KEYWORD && tx.billId == null) Hint("Tự xếp theo từ khóa.", Modifier.padding(top = 4.dp))
+                    if (tx.categorySource == CategorySource.LEARNED) Hint("Tự xếp vì giống những lần bạn đã chọn.", Modifier.padding(top = 4.dp))
+                    if (tx.categorySource == CategorySource.LEARNED || tx.categorySource == CategorySource.MANUAL) {
+                        TextButton({
+                            scope.launch {
+                                c.ledger.forgetHabit(tx.id)
+                                context.toast("Đã quên. Lần sau app sẽ hỏi lại.")
+                            }
+                        }) { Text("Đừng tự xếp theo khoản này nữa") }
+                    }
 
                     Spacer(Modifier.height(14.dp))
                     HorizontalDivider(color = palette.subtleDivider)

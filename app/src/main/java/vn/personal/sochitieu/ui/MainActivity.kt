@@ -1,5 +1,6 @@
 package vn.personal.sochitieu.ui
 
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.view.WindowManager
@@ -22,6 +23,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,10 +50,27 @@ object AppLock {
     var awaitingResult = false
 }
 
+/** Giao dịch cần mở ra vì người dùng chạm vào thông báo; chờ đến khi mở khóa xong. */
+object OpenRequest {
+    var txId by mutableStateOf<Long?>(null)
+}
+
 class MainActivity : FragmentActivity() {
+    companion object { const val OPEN_TX = "open_tx" }
+
+    private fun readRequest(intent: Intent?) {
+        intent?.getLongExtra(OPEN_TX, 0)?.takeIf { it > 0 }?.let { OpenRequest.txId = it }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readRequest(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) readRequest(intent)
         updateSecureFlag()
         setContent {
             val settings = container.settings
@@ -110,6 +129,7 @@ class MainActivity : FragmentActivity() {
 @Composable
 private fun MainScreen() {
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(OpenRequest.txId) { if (OpenRequest.txId != null) tab = 0 }
     val txs by observe { it.observeTransactions() }
     val bills by observe { it.observeBills() }
     val reviewCount = remember(txs) { txs.count { it.needsReview } }

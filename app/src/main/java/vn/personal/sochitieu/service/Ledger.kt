@@ -21,9 +21,12 @@ import vn.personal.sochitieu.domain.BalanceGap
 import vn.personal.sochitieu.domain.BalanceReconciler
 import vn.personal.sochitieu.domain.Bank
 import vn.personal.sochitieu.domain.Categorizer
+import vn.personal.sochitieu.domain.CategoryLearner
+import vn.personal.sochitieu.domain.CategorySource
 import vn.personal.sochitieu.domain.Deduplicator
 import vn.personal.sochitieu.domain.Direction
 import vn.personal.sochitieu.domain.MonthlyBills
+import vn.personal.sochitieu.domain.Payee
 import vn.personal.sochitieu.domain.Savings
 import vn.personal.sochitieu.domain.TransferMatcher
 import vn.personal.sochitieu.domain.TransferState
@@ -47,6 +50,7 @@ class Ledger(
     private val db: AppDatabase,
     private val settings: Settings,
     private val alerts: AlertManager,
+    private val asker: CategoryAsker,
     private val receipts: ReceiptStore,
     private val scope: CoroutineScope,
     private val parsers: ParserRegistry = ParserRegistry(),
@@ -57,6 +61,7 @@ class Ledger(
     private suspend fun <T> change(block: suspend () -> T): T {
         val result = mutex.withLock { db.withTransaction { block() } }
         alerts.evaluate()
+        asker.refresh()
         return result
     }
 
@@ -135,6 +140,7 @@ class Ledger(
                         balance = parsed.balance, postedAt = raw.postedAt, occurredAt = parsed.occurredAt,
                         timeFromText = parsed.timeFromText, fingerprint = fingerprint,
                         content = if (Deduplicator.isInferred(awaiting)) parsed.content else awaiting.content,
+                        payee = if (parsed.direction == Direction.OUT) Payee.merge(awaiting.payee, payeeIn("${raw.title}\n${raw.text}")) else awaiting.payee,
                     ),
                 )
                 return@change null
@@ -160,7 +166,7 @@ class Ledger(
                     bank = raw.bank, direction = parsed.direction, type = type,
                     amount = parsed.amount, balance = parsed.balance,
                     occurredAt = parsed.occurredAt, postedAt = raw.postedAt, timeFromText = parsed.timeFromText,
-                    content = parsed.content, categoryId = if (type == TxType.EXPENSE) categoryFor(parsed.direction, parsed.content) else null,
+                    content = parsed.content,
                     transferState = if (pending) TransferState.PENDING else TransferState.NONE,
                     // Chỉ khoản chi cần xác nhận. Tiền vào hoặc là thu, hoặc được ghép thành chuyển nội bộ ngay bên dưới.
                     needsReview = type == TxType.EXPENSE && !parsed.confident && !settings.trustGenericParser, fingerprint = fingerprint,
@@ -168,7 +174,12 @@ class Ledger(
                 "${raw.title}\n${raw.text}",
             )
         }
-        if (saved?.transferState == TransferState.PENDING) schedulePendingChecks()
+        if (saved == null) return
+        if (saved.transferState == TransferState.PENDING) schedulePendingChecks() else askCategory(saved)
+    }
+
+    private suspend fun askCategory(tx: TransactionEntity) {
+        if (tx.type == TxType.EXPENSE && tx.categoryId == null) asker.ask(tx.id, guess(tx).suggestions)
     }
 
     suspend fun addManual(bank: Bank, direction: Direction, amount: Long, occurredAt: Long, content: String, categoryId: Long?) = change {
@@ -176,24 +187,25 @@ class Ledger(
             TransactionEntity(
                 bank = bank, direction = direction, type = Savings.typeOf(direction, content), amount = amount,
                 occurredAt = occurredAt, postedAt = occurredAt, content = content,
-                categoryId = categoryId ?: categoryFor(direction, content),
+                categoryId = categoryId, categorySource = sourceOf(categoryId),
                 fingerprint = Deduplicator.fingerprint(bank, direction, amount, content),
             ),
         )
     }
 
     /** Khoản chi người dùng đã xem lại từ ảnh biên lai. */
-    suspend fun addFromReceipt(bank: Bank, amount: Long, occurredAt: Long, content: String, categoryId: Long?, fullText: String): TransactionEntity = change {
+    suspend fun addFromReceipt(bank: Bank, amount: Long, occurredAt: Long, content: String, categoryId: Long?, fullText: String, recipient: String?): TransactionEntity = change {
         insertAndMatch(
             TransactionEntity(
                 bank = bank, direction = Direction.OUT, type = Savings.typeOf(Direction.OUT, content), amount = amount,
                 occurredAt = occurredAt, postedAt = occurredAt, timeFromText = true, content = content, // Chia sẻ trễ vẫn so theo giờ chuyển.
-                categoryId = categoryId ?: categoryFor(Direction.OUT, content),
+                categoryId = categoryId, categorySource = sourceOf(categoryId),
+                payee = recipient?.let { payeeIn("Người nhận: $it") }.orEmpty(),
                 fingerprint = Deduplicator.receiptFingerprint(bank, amount, content),
             ),
             fullText,
         )
-    }
+    }.also { askCategory(it) }
 
     /** Khoản ở tài khoản thanh toán, suy ra từ biến động [direction] của sổ tiết kiệm. */
     private fun paymentSide(bank: Bank, direction: Direction, amount: Long, occurredAt: Long, postedAt: Long, content: String): TransactionEntity {
@@ -290,8 +302,18 @@ class Ledger(
 
     suspend fun forgetBalance(bank: Bank) = change { dao.deleteBalanceChecks(bank) }
 
-    private suspend fun categoryFor(direction: Direction, content: String) =
-        if (direction == Direction.OUT) Categorizer.categorize(content, dao.rules()) else null
+    private fun sourceOf(chosen: Long?) = if (chosen == null) CategorySource.NONE else CategorySource.MANUAL
+
+    private suspend fun ownNames() = dao.ownAccounts().map { it.value }
+    private suspend fun payeeIn(text: String) = Payee.of(text, ownNames())
+    private suspend fun guess(tx: TransactionEntity) = CategoryLearner.guess(tx, dao.manualPicks(), dao.rules(), ownNames())
+
+    /** Tự xếp danh mục cho khoản chi còn trống; không chắc thì để trống. */
+    private suspend fun categorized(tx: TransactionEntity): TransactionEntity {
+        if (tx.type != TxType.EXPENSE || tx.categoryId != null) return tx
+        val guess = guess(tx)
+        return tx.copy(categoryId = guess.categoryId, categorySource = guess.source)
+    }
 
     /** Cùng giao dịch được báo qua hai kênh, ví dụ app ngân hàng và Zalo: nội dung khác nhau nên phải so số tiền và giờ. */
     private suspend fun reportedByOtherApp(raw: RawNotificationEntity, parsed: ParsedTransaction): Boolean =
@@ -311,7 +333,8 @@ class Ledger(
 
     /** @param text toàn bộ chữ trên thông báo hoặc biên lai, để đối chiếu số tài khoản. */
     private suspend fun insertAndMatch(tx: TransactionEntity, text: String = tx.content): TransactionEntity {
-        val billed = withBill(tx, dao.bills())
+        val named = if (tx.direction == Direction.OUT) tx.copy(payee = Payee.merge(tx.payee, payeeIn(text))) else tx
+        val billed = withBill(categorized(named), dao.bills())
         val saved = billed.copy(id = dao.insert(billed))
         val opposite = if (saved.direction == Direction.IN) Direction.OUT else Direction.IN
         val rejected = dao.rejectedPairs().toSet()
@@ -333,7 +356,10 @@ class Ledger(
         if (tx.direction != Direction.OUT || tx.billId != null || tx.billManual) return tx
         val bill = MonthlyBills.match(tx.content, bills) ?: return tx
         val month = billMonthFor(tx, bill) ?: return tx
-        return tx.copy(billId = bill.id, billMonth = month, categoryId = bill.categoryId ?: tx.categoryId)
+        return tx.copy(
+            billId = bill.id, billMonth = month, categoryId = bill.categoryId ?: tx.categoryId,
+            categorySource = if (bill.categoryId != null) CategorySource.KEYWORD else tx.categorySource,
+        )
     }
 
     private suspend fun billMonthFor(tx: TransactionEntity, bill: MonthlyBillEntity): Int? {
@@ -351,7 +377,9 @@ class Ledger(
         dao.transactions().sortedBy { it.occurredAt }.forEach { tx ->
             val billed = withBill(tx, bills)
             // Danh mục đã có thể do người dùng chọn, nên chỉ điền khi còn trống.
-            if (billed.billId == id && tx.billId == null) dao.update(billed.copy(categoryId = tx.categoryId ?: billed.categoryId))
+            if (billed.billId == id && tx.billId == null) dao.update(
+                if (tx.categoryId != null) billed.copy(categoryId = tx.categoryId, categorySource = tx.categorySource) else billed,
+            )
         }
     }
 
@@ -364,7 +392,12 @@ class Ledger(
     suspend fun setBill(txId: Long, bill: MonthlyBillEntity?, month: Int? = null) = change {
         val tx = dao.transaction(txId) ?: return@change
         val target = bill?.let { month ?: billMonthFor(tx, it) ?: YearMonth.from(tx.occurredAt.toLocalDate(ZoneId.systemDefault())).toIndex() }
-        dao.update(tx.copy(billId = bill?.id, billMonth = target, billManual = true, categoryId = bill?.categoryId ?: tx.categoryId))
+        dao.update(
+            tx.copy(
+                billId = bill?.id, billMonth = target, billManual = true, categoryId = bill?.categoryId ?: tx.categoryId,
+                categorySource = if (bill?.categoryId != null) CategorySource.KEYWORD else tx.categorySource,
+            ),
+        )
     }
 
     /** Khoản đóng không qua thông báo ngân hàng (tiền mặt, ngân hàng khác). */
@@ -378,7 +411,8 @@ class Ledger(
         insertAndMatch(
             TransactionEntity(
                 bank = bank, direction = Direction.OUT, type = TxType.EXPENSE, amount = amount, occurredAt = now, postedAt = now,
-                content = bill.name, categoryId = bill.categoryId ?: categoryFor(Direction.OUT, bill.name),
+                content = bill.name, categoryId = bill.categoryId,
+                categorySource = if (bill.categoryId != null) CategorySource.KEYWORD else CategorySource.NONE,
                 fingerprint = Deduplicator.fingerprint(bank, Direction.OUT, amount, bill.name),
                 billId = bill.id, billMonth = month, billManual = true,
             ),
@@ -411,6 +445,11 @@ class Ledger(
                 occurredAt = occurredAt,
                 content = cleanContent,
                 categoryId = if (nextType == TxType.EXPENSE) categoryId else null,
+                categorySource = when {
+                    nextType != TxType.EXPENSE -> CategorySource.NONE
+                    categoryId == current.categoryId -> current.categorySource
+                    else -> sourceOf(categoryId)
+                },
                 billId = if (nextType == TxType.EXPENSE) current.billId else null,
                 billMonth = if (nextType == TxType.EXPENSE) current.billMonth else null,
                 fingerprint = if (current.fingerprint.startsWith(Deduplicator.RECEIPT) && direction == Direction.OUT) {
@@ -438,15 +477,13 @@ class Ledger(
         dao.deleteCategory(categoryId)
     }
 
-    /** Áp dụng lại toàn bộ từ khóa cho các khoản chi chưa có danh mục. */
+    /** Đoán lại, theo thói quen và từ khóa, cho các khoản chi chưa có danh mục. */
     suspend fun recategorizeUncategorized(): Int = change {
-        val rules = dao.rules()
-        if (rules.isEmpty()) return@change 0
         var count = 0
         dao.transactions().filter { it.type == TxType.EXPENSE && it.categoryId == null }.forEach { tx ->
-            val matched = Categorizer.categorize(tx.content, rules)
-            if (matched != null) {
-                dao.update(tx.copy(categoryId = matched))
+            val next = categorized(withPayee(tx))
+            if (next.categoryId != null) {
+                dao.update(next)
                 count++
             }
         }
@@ -545,9 +582,41 @@ class Ledger(
         dao.transactions().filter { it.needsReview }.forEach { dao.update(it.copy(needsReview = false)) }
     }
 
+    /** Giao dịch từ bản cũ chưa có người nhận: đọc lại từ thông báo gốc nếu còn giữ. */
+    private suspend fun withPayee(tx: TransactionEntity) =
+        if (tx.payee.isEmpty() && tx.direction == Direction.OUT) tx.copy(payee = payeeIn(textOf(tx))) else tx
+
     suspend fun setCategory(id: Long, categoryId: Long?) = change {
-        dao.transaction(id)?.let { dao.update(it.copy(categoryId = categoryId)) }
+        dao.transaction(id)?.let { dao.update(withPayee(it).copy(categoryId = categoryId, categorySource = sourceOf(categoryId))) }
         Unit
+    }
+
+    /** Chọn từ nút trên thông báo: người dùng đã thấy số tiền, nên coi như xác nhận luôn. */
+    suspend fun pickCategory(id: Long, categoryId: Long) = change {
+        val tx = dao.transaction(id) ?: return@change
+        if (tx.type != TxType.EXPENSE || dao.categories().none { it.id == categoryId }) return@change
+        dao.update(withPayee(tx).copy(categoryId = categoryId, categorySource = CategorySource.MANUAL, needsReview = false))
+    }
+
+    /** Thôi đoán theo những lần đã chọn cho người nhận hoặc nội dung này; danh mục của các khoản cũ giữ nguyên. */
+    suspend fun forgetHabit(id: Long) = change {
+        val tx = dao.transaction(id) ?: return@change
+        val own = ownNames()
+        (dao.manualPicks().filter { CategoryLearner.sameHabit(it, tx, own) } + tx).distinctBy { it.id }
+            .forEach { dao.update(it.copy(categorySource = CategorySource.FORGOTTEN)) }
+    }
+
+    /** Sổ (hoặc bản sao lưu) cũ không ghi ai chọn danh mục: khác với từ khóa thì là người dùng chọn. */
+    suspend fun labelOldCategories() {
+        val old = dao.transactions().filter { it.categoryId != null && it.categorySource == CategorySource.NONE && it.billId == null }
+        if (old.isEmpty()) return
+        change {
+            val rules = dao.rules()
+            old.mapNotNull { dao.transaction(it.id) }.filter { it.categoryId != null && it.categorySource == CategorySource.NONE }.forEach { tx ->
+                val source = if (Categorizer.categorize(tx.content, rules) == tx.categoryId) CategorySource.KEYWORD else CategorySource.MANUAL
+                dao.update(withPayee(tx).copy(categorySource = source))
+            }
+        }
     }
 
     suspend fun delete(id: Long) {
@@ -566,9 +635,11 @@ class Ledger(
     }
 
     /** Quá cửa sổ khớp mà không có thông báo đối ứng: trở lại khoản chi thường. */
-    suspend fun settlePending(now: Long = System.currentTimeMillis()) = change {
-        dao.pendingTransfers().filter { now - it.postedAt > TransferMatcher.WINDOW_MS }
-            .forEach { dao.update(it.copy(transferState = TransferState.NONE)) }
+    suspend fun settlePending(now: Long = System.currentTimeMillis()) {
+        change {
+            dao.pendingTransfers().filter { now - it.postedAt > TransferMatcher.WINDOW_MS }
+                .onEach { dao.update(it.copy(transferState = TransferState.NONE)) }
+        }.forEach { askCategory(it) }
     }
 
     private fun schedulePendingChecks() {

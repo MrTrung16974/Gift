@@ -239,7 +239,7 @@ private fun Form(r: Reading.Done, bank: Bank?, onBank: (Bank) -> Unit, onClose: 
     }
     Column {
         Text("Danh mục", style = MaterialTheme.typography.labelLarge)
-        Choices<CategoryEntity?>(listOf(null) + categories, categories.find { it.id == categoryId }, { it?.name ?: "Tự động theo từ khóa" }) { categoryId = it?.id }
+        Choices<CategoryEntity?>(listOf(null) + categories, categories.find { it.id == categoryId }, { it?.name ?: "Tự động" }) { categoryId = it?.id }
     }
     SettingRow("Lưu kèm ảnh biên lai", "Ảnh nằm trong bộ nhớ riêng của app") { Switch(keepImage, { keepImage = it }) }
 
@@ -257,7 +257,7 @@ private fun Form(r: Reading.Done, bank: Bank?, onBank: (Bank) -> Unit, onClose: 
     Button(
         onClick = {
             save {
-                val tx = c.ledger.addFromReceipt(bank!!, value, at, content.trim().ifEmpty { "Chuyển khoản" }, categoryId, draft.fullText)
+                val tx = c.ledger.addFromReceipt(bank!!, value, at, content.trim().ifEmpty { "Chuyển khoản" }, categoryId, draft.fullText, draft.recipient)
                 c.settings.lastReceiptBank = bank
                 tx.id to when (tx.type) {
                     TxType.TRANSFER -> "Đã ghi và ghép là chuyển nội bộ."

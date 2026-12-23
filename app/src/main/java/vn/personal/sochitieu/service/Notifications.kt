@@ -19,6 +19,7 @@ import vn.personal.sochitieu.ui.MainActivity
 object Notifications {
     const val ALERTS = "budget_alerts"
     const val REPORTS = "daily_report"
+    const val ASK = "category_ask"
     const val REPORT_ID = 1
     const val REDACTED_ID = 2
 
@@ -27,6 +28,7 @@ object Notifications {
             listOf(
                 NotificationChannel(ALERTS, "Cảnh báo hạn mức", NotificationManager.IMPORTANCE_HIGH),
                 NotificationChannel(REPORTS, "Báo cáo hàng ngày", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(ASK, "Hỏi mục chi", NotificationManager.IMPORTANCE_DEFAULT),
             ),
         )
     }

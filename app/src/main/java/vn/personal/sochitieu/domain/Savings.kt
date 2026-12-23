@@ -30,6 +30,13 @@ object Savings {
     }
 
     fun typeOf(direction: Direction, content: String): TxType = if (matches(direction, content)) TxType.SAVING else direction.defaultType()
+
+    /**
+     * Tiền đã cất vào tiết kiệm, đã bù phần rút ra; phải trừ khỏi chênh lệch vì không còn để tiêu.
+     * Rút nhiều hơn gửi thì là 0: rút sổ cũ không phải khoản thu nên không làm chênh lệch tăng lên.
+     */
+    fun setAside(txs: List<TransactionEntity>): Long = txs.filter { it.type == TxType.SAVING && !it.needsReview }
+        .sumOf { if (it.direction == Direction.OUT) it.amount else -it.amount }.coerceAtLeast(0)
 }
 
 /** Tên loại giao dịch để hiển thị và xuất file. */

@@ -38,7 +38,8 @@ Lời nhắc quá hạn và sắp đến hạn (3 ngày) nằm trong thông báo
 - **Báo cáo:** theo ngày, tuần (từ thứ Hai), tháng, năm hoặc khoảng tùy chọn; xuất Excel (`Xlsx.kt`, không dùng thư viện) hoặc CSV đúng kỳ đang xem.
 - **Chia tiền tháng** (`MonthPlan.kt`): thu vào, trừ khoản cố định (Nhà 10 triệu và khoản định kỳ chưa xếp nhóm), phần còn lại chia theo tỷ lệ tự quy về 100%. Danh mục và khoản định kỳ được xếp vào từng nhóm (`plan_groups`), sửa trong Báo cáo → Tháng → Sửa. Luôn tính chung mọi ngân hàng.
 - **Theo ngân hàng:** lọc cả trang báo cáo và file xuất theo một ngân hàng; thẻ "Theo ngân hàng" gồm cả tiền nội bộ và tiết kiệm.
-- **Tiết kiệm:** loại `SAVING` riêng, không tính vào thu, chi, hạn mức. Nhận theo nội dung (`Savings.kt`) hoặc bật tay; tiền lãi vẫn là thu.
+- **Tiết kiệm:** loại `SAVING` riêng, không tính vào thu, chi, hạn mức; tiền gửi (đã bù tiền rút) được trừ khỏi chênh lệch. Nhận theo nội dung (`Savings.kt`) hoặc bật tay; tiền lãi vẫn là thu.
+- **Tự xếp danh mục** (`CategoryLearner.kt`): cùng người nhận (`Payee.kt`), rồi cùng nội dung, mà người dùng đã tự chọn giống nhau từ 2 lần; sau đó mới đến từ khóa. Người nhận từng thuộc nhiều mục thì luôn hỏi. Không đoán được thì `CategoryAsker` hỏi trên thông báo với 3 nút. Chỉ lựa chọn tay (`categorySource = MANUAL`) được dùng để học.
 - **Tiền vào** không cần xác nhận; chỉ khoản chi đọc bằng bộ đọc chung mới phải xem lại.
 - **Zalo:** `ChatSender` chỉ nhận tin có người gửi là ngân hàng; tin khác không được lưu. Cùng giao dịch báo qua hai app chỉ ghi một lần.
 - **Đối chiếu số tài khoản:** cặp cùng số tiền và giờ không được tự ghép nếu thông báo ghi rõ tài khoản bên kia không phải của mình.

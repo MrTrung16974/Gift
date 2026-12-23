@@ -54,10 +54,13 @@ interface AppDao {
     @Query("SELECT * FROM own_accounts") suspend fun ownAccounts(): List<OwnAccountEntity>
 
     // Danh mục
+    /** Những lần người dùng tự chọn danh mục, để học theo. */
+    @Query("SELECT * FROM transactions WHERE categorySource = 'MANUAL' AND categoryId IS NOT NULL AND billId IS NULL")
+    suspend fun manualPicks(): List<TransactionEntity>
     @Insert suspend fun insert(category: CategoryEntity): Long
     @Update suspend fun update(category: CategoryEntity)
     @Query("DELETE FROM categories WHERE id = :id") suspend fun deleteCategory(id: Long)
-    @Query("UPDATE transactions SET categoryId = NULL WHERE categoryId = :categoryId")
+    @Query("UPDATE transactions SET categoryId = NULL, categorySource = 'NONE' WHERE categoryId = :categoryId")
     suspend fun clearCategoryOnTransactions(categoryId: Long)
     @Query("UPDATE monthly_bills SET categoryId = NULL WHERE categoryId = :categoryId")
     suspend fun clearCategoryOnBills(categoryId: Long)

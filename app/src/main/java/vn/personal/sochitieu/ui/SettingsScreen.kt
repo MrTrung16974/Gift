@@ -607,19 +607,19 @@ private fun Rules() {
     val category = categories.find { it.id == selected } ?: categories.firstOrNull()
 
     GlassCard {
-        Hint("Nội dung giao dịch chứa từ khóa nào sẽ tự động được gắn danh mục đó (không phân biệt dấu và hoa thường).")
+        Hint("Nội dung giao dịch chứa từ khóa nào sẽ tự động được gắn danh mục đó (không phân biệt dấu và hoa thường). Những lần bạn tự chọn mục được ưu tiên hơn: cùng người nhận hoặc nội dung, chọn giống nhau từ 2 lần là app tự xếp.")
         Spacer(Modifier.height(10.dp))
         OutlinedButton(
             onClick = {
                 scope.launch {
                     val updated = c.ledger.recategorizeUncategorized()
-                    context.toast(if (updated > 0) "Đã tự phân loại thêm $updated giao dịch." else "Không có giao dịch chưa phân loại nào khớp từ khóa.")
+                    context.toast(if (updated > 0) "Đã tự phân loại thêm $updated giao dịch." else "Không có giao dịch chưa phân loại nào app đoán được.")
                 }
             },
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
         ) {
-            Text("Áp dụng từ khóa cho giao dịch cũ chưa phân loại")
+            Text("Tự phân loại giao dịch cũ còn trống mục")
         }
     }
 

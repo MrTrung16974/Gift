@@ -284,6 +284,13 @@ fun ReportScreen(modifier: Modifier) {
                             AmountText(report.net, prefix = if (report.net > 0) "+" else "", style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
+                    if (report.setAside > 0) {
+                        Text(
+                            "Chênh lệch đã trừ ${displayVnd(report.setAside, hidden)} gửi tiết kiệm.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.78f),
+                        )
+                    }
                     if (report.needsReview > 0) {
                         Text(
                             "Có ${report.needsReview} giao dịch chưa xác nhận, chưa tính vào tổng.",
@@ -323,7 +330,7 @@ fun ReportScreen(modifier: Modifier) {
         if (report.savings.isNotEmpty()) {
             GlassCard {
                 Text("Tiết kiệm", style = MaterialTheme.typography.titleMedium)
-                Hint("Không tính vào thu chi và hạn mức.")
+                Hint("Không tính vào thu, chi và hạn mức; tiền gửi được trừ khỏi chênh lệch.")
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(Modifier.weight(1f)) {
                         Hint("Đã gửi")

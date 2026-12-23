@@ -33,7 +33,7 @@ data class BackupData(
     /** Có từ phiên bản 7. */
     val planGroups: List<PlanGroupEntity> = emptyList(),
 ) {
-    companion object { const val VERSION = 7 }
+    companion object { const val VERSION = 8 }
 }
 
 class Backup(private val context: Context, private val db: AppDatabase, private val receipts: ReceiptStore) {

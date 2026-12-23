@@ -19,7 +19,7 @@ object ReportWorkbook {
             add(emptyList())
             add(listOf(Text("Tổng thu"), Money(report.income)))
             add(listOf(Text("Tổng chi"), Money(report.expense, bold = true)))
-            add(listOf(Text("Chênh lệch"), Money(report.net)))
+            add(listOf(Text("Chênh lệch (đã trừ tiền gửi tiết kiệm)"), Money(report.net)))
             add(listOf(Text("Gửi tiết kiệm (không tính vào chi)"), Money(report.savingsIn)))
             add(listOf(Text("Rút tiết kiệm (không tính vào thu)"), Money(report.savingsOut)))
             add(listOf(Text("Kỳ trước (${report.previous.label})"), Money(report.previousExpense)))

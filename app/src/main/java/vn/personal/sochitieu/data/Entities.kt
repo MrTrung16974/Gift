@@ -8,6 +8,7 @@ import androidx.room.PrimaryKey
 import kotlinx.serialization.Serializable
 import vn.personal.sochitieu.domain.Bank
 import vn.personal.sochitieu.domain.BudgetPeriod
+import vn.personal.sochitieu.domain.CategorySource
 import vn.personal.sochitieu.domain.Direction
 import vn.personal.sochitieu.domain.TransferState
 import vn.personal.sochitieu.domain.TxType
@@ -41,6 +42,9 @@ data class TransactionEntity(
     @ColumnInfo(defaultValue = "0") val billManual: Boolean = false,
     /** Cặp chuyển nội bộ có số tài khoản của mình làm chứng, không chỉ trùng số tiền và giờ. */
     @ColumnInfo(defaultValue = "0") val accountVerified: Boolean = false,
+    /** Số tài khoản, tên người nhận đọc được từ thông báo hoặc biên lai; xem Payee. */
+    @ColumnInfo(defaultValue = "") val payee: String = "",
+    @ColumnInfo(defaultValue = "NONE") val categorySource: CategorySource = CategorySource.NONE,
 )
 
 /** Khoản phải đóng hàng tháng: tiền nhà, điện, trả góp... Tháng lưu theo YearMonth.toIndex(). */

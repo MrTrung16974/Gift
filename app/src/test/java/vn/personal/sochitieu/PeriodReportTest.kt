@@ -5,9 +5,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import vn.personal.sochitieu.data.CategoryEntity
+import vn.personal.sochitieu.data.TransactionEntity
 import vn.personal.sochitieu.domain.Direction
 import vn.personal.sochitieu.domain.PeriodKind
 import vn.personal.sochitieu.domain.PeriodReport
+import vn.personal.sochitieu.domain.ReportBuilder
 import vn.personal.sochitieu.domain.ReportPeriod
 import vn.personal.sochitieu.domain.ReportWorkbook
 import vn.personal.sochitieu.domain.Savings
@@ -15,6 +17,7 @@ import vn.personal.sochitieu.domain.TxType
 import vn.personal.sochitieu.domain.Xlsx
 import java.io.File
 import java.time.LocalDate
+import java.time.YearMonth
 
 class PeriodReportTest {
     private val today = LocalDate.of(2026, 12, 23)
@@ -78,6 +81,20 @@ class PeriodReportTest {
         )
         val r = PeriodReport.build(period(PeriodKind.MONTH), rows, emptyList(), emptyList(), today, ZONE)
         assertEquals(listOf(0L, 20_000L, 3_000_000L, 1_000_000L), listOf(r.income, r.expense, r.savingsIn, r.savingsOut))
+    }
+
+    @Test fun moneySetAsideIsNotLeftOver() {
+        val income = tx(1, direction = Direction.IN, amount = 10_000_000)
+        val deposit = tx(2, amount = 10_000_000, type = TxType.SAVING)
+        fun withdraw(amount: Long) = tx(3, direction = Direction.IN, amount = amount, type = TxType.SAVING)
+        fun nets(vararg rows: TransactionEntity) = listOf(
+            PeriodReport.build(period(PeriodKind.MONTH), rows.toList(), emptyList(), emptyList(), today, ZONE).net,
+            ReportBuilder.monthlyOverview(YearMonth.of(2026, 12), rows.toList(), ZONE).net,
+        )
+        assertEquals("gửi hết tiền thu", listOf(0L, 0L), nets(income, deposit))
+        assertEquals("rút lại một phần", listOf(4_000_000L, 4_000_000L), nets(income, deposit, withdraw(4_000_000)))
+        assertEquals("gửi rồi rút hết", listOf(0L, 0L), nets(deposit, withdraw(10_000_000)))
+        assertEquals("rút sổ cũ không phải thu", listOf(0L, 0L), nets(withdraw(3_000_000)))
     }
 
     @Test fun recognisesSavingsFromTheContent() {

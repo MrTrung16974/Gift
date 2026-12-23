@@ -120,7 +120,9 @@ data class PeriodReport(
     /** Từng ngân hàng có giao dịch trong kỳ. */
     val banks: List<BankFlow> = emptyList(),
 ) {
-    val net get() = income - expense
+    /** Tiền đã gửi tiết kiệm trừ tiền đã rút, không âm. */
+    val setAside get() = Savings.setAside(savings)
+    val net get() = income - expense - setAside
     val fileName get() = period.fileName + if (bank == null) "" else "-${bank.name.lowercase()}"
     val title get() = period.label + if (bank == null) "" else " · ${bank.label}"
     val savingsIn get() = savings.filter { it.direction == Direction.OUT }.sumOf { it.amount }
