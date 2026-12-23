@@ -89,6 +89,20 @@ class PeriodReportTest {
         assertEquals(TxType.EXPENSE, type(Direction.OUT, "tien gui xe"))
     }
 
+    @Test fun mbReportsBothSidesOfADeposit() {
+        val real = listOf("Mo tien gui so cuoi ky: AZ-123456789 cua Nguyen Van A", "Mo tien gui so: AZ-123456789 cua Nguyen Van A", "Mo tien gui so tich luy 123456789 cua Nguyen Van A")
+        real.forEach {
+            assertEquals(it, TxType.SAVING, Savings.typeOf(Direction.OUT, it))
+            assertTrue(it, Savings.isSavingsAccountSide(Direction.IN, it))
+            assertTrue(it, !Savings.isSavingsAccountSide(Direction.OUT, it))
+        }
+        assertTrue(Savings.isSavingsAccountSide(Direction.OUT, "Tat toan tien gui so 123456789"))
+        assertTrue(!Savings.isSavingsAccountSide(Direction.IN, "Tat toan tien gui so 123456789"))
+        assertTrue("trả lãi không phải mở sổ", !Savings.isSavingsAccountSide(Direction.IN, "Tra lai tien gui so 123456789"))
+        assertEquals(TxType.INCOME, Savings.typeOf(Direction.IN, "Tra lai tien gui so 123456789"))
+        assertTrue(!Savings.isSavingsAccountSide(Direction.IN, "Mcredit chi dai ngo du lich"))
+    }
+
     @Test fun workbookIsWritten() {
         val file = File("build/test-output/bao-cao.xlsx").apply { parentFile!!.mkdirs() }
         file.outputStream().use { Xlsx.write(it, ReportWorkbook.sheets(report(PeriodKind.MONTH), ZONE)) }

@@ -127,9 +127,9 @@ class Settings(context: Context) {
     }
 
     /** Đã áp dụng một lần cách phân loại mới (tiền vào không chờ xác nhận, tiết kiệm riêng) cho sổ cũ. */
-    var reclassified: Boolean
-        get() = prefs.getBoolean("reclassified_savings", false)
-        set(v) = prefs.edit { putBoolean("reclassified_savings", v) }
+    var reclassifiedVersion: Int
+        get() = prefs.getInt("reclassified_version", 0)
+        set(v) = prefs.edit { putInt("reclassified_version", v) }
 
     /** Mặc định bật: đã đặt PIN và máy có vân tay thì hỏi vân tay ngay khi mở app. */
     var biometricEnabled: Boolean

@@ -100,13 +100,25 @@ class Ledger(
 
             val pending = parsed.direction == Direction.OUT &&
                 TransferMatcher.mentionsOwnAccount(parsed.content, dao.ownAccounts())
+            if (Savings.isSavingsAccountSide(parsed.direction, parsed.content)) {
+                // Tất toán: tài khoản thanh toán luôn báo số thực nhận, thường gồm cả lãi nên không khớp số trừ ở sổ.
+                if (parsed.direction == Direction.OUT) return@change null
+                // Tài khoản thanh toán đã báo thì bỏ qua; chưa báo thì ghi tạm, thông báo thật đến sau sẽ thay vào.
+                val paid = dao.similar(
+                    raw.bank, parsed.direction.opposite(), parsed.amount,
+                    parsed.occurredAt - Deduplicator.AWAIT_WINDOW, parsed.occurredAt + Deduplicator.AWAIT_WINDOW,
+                ).any { it.type == TxType.SAVING }
+                if (!paid) dao.insert(paymentSide(raw.bank, parsed.direction, parsed.amount, parsed.occurredAt, raw.postedAt, parsed.content))
+                return@change null
+            }
+
             val type = Savings.typeOf(parsed.direction, parsed.content)
             insertAndMatch(
                 TransactionEntity(
                     bank = raw.bank, direction = parsed.direction, type = type,
                     amount = parsed.amount, balance = parsed.balance,
                     occurredAt = parsed.occurredAt, postedAt = raw.postedAt, timeFromText = parsed.timeFromText,
-                    content = parsed.content, categoryId = categoryFor(parsed.direction, parsed.content),
+                    content = parsed.content, categoryId = if (type == TxType.EXPENSE) categoryFor(parsed.direction, parsed.content) else null,
                     transferState = if (pending) TransferState.PENDING else TransferState.NONE,
                     // Chỉ khoản chi cần xác nhận. Tiền vào hoặc là thu, hoặc được ghép thành chuyển nội bộ ngay bên dưới.
                     needsReview = type == TxType.EXPENSE && !parsed.confident && !settings.trustGenericParser, fingerprint = fingerprint,
@@ -138,6 +150,15 @@ class Ledger(
                 fingerprint = Deduplicator.receiptFingerprint(bank, amount, content),
             ),
             fullText,
+        )
+    }
+
+    /** Khoản ở tài khoản thanh toán, suy ra từ biến động [direction] của sổ tiết kiệm. */
+    private fun paymentSide(bank: Bank, direction: Direction, amount: Long, occurredAt: Long, postedAt: Long, content: String): TransactionEntity {
+        val opposite = direction.opposite()
+        return TransactionEntity(
+            bank = bank, direction = opposite, type = TxType.SAVING, amount = amount, occurredAt = occurredAt, postedAt = postedAt,
+            content = content, fingerprint = Deduplicator.inferredFingerprint(bank, opposite, amount, content),
         )
     }
 
@@ -445,17 +466,31 @@ class Ledger(
         dao.update(tx.copy(type = if (saving) TxType.SAVING else tx.direction.defaultType(), needsReview = false))
     }
 
-    /** Chạy một lần sau khi cập nhật; sau đó lựa chọn tay của người dùng luôn được giữ. */
+    /** Chạy một lần cho mỗi lần đổi cách nhận diện; sau đó lựa chọn tay của người dùng luôn được giữ. */
     suspend fun reclassifyOnce() {
-        if (settings.reclassified) return
+        if (settings.reclassifiedVersion >= RECLASSIFY_VERSION) return
         change {
             dao.transactions().filter { it.type != TxType.TRANSFER }.forEach { tx ->
-                val type = Savings.typeOf(tx.direction, tx.content)
+                val type = if (Savings.matches(tx.direction, tx.content)) TxType.SAVING else tx.type
                 val next = tx.copy(type = type, needsReview = tx.needsReview && type == TxType.EXPENSE)
                 if (next != tx) dao.update(next)
             }
+            // Bản cũ ghi cả hai mặt của một lần gửi tiết kiệm: giữ khoản ở tài khoản thanh toán, bỏ mặt ở sổ tiết kiệm.
+            val (sides, payments) = dao.transactions().filter { it.type == TxType.SAVING }
+                .partition { Savings.isSavingsAccountSide(it.direction, it.content) }
+            val free = payments.toMutableList()
+            sides.filter { dao.receiptsOf(it.id).isEmpty() }.sortedBy { it.occurredAt }.forEach { side ->
+                val payment = free.filter {
+                    it.bank == side.bank && it.direction != side.direction &&
+                        (if (side.direction == Direction.IN) it.amount == side.amount else it.amount in side.amount..side.amount * 13 / 10) &&
+                        kotlin.math.abs(it.occurredAt - side.occurredAt) <= Deduplicator.AWAIT_WINDOW
+                }.minByOrNull { kotlin.math.abs(it.occurredAt - side.occurredAt) }
+                if (payment != null) free.remove(payment)
+                else dao.insert(paymentSide(side.bank, side.direction, side.amount, side.occurredAt, side.postedAt, side.content))
+                removeTransaction(side.id)
+            }
         }
-        settings.reclassified = true
+        settings.reclassifiedVersion = RECLASSIFY_VERSION
     }
 
     suspend fun confirm(id: Long) = change {
@@ -503,4 +538,6 @@ class Ledger(
             settlePending()
         }
     }
+
+    private companion object { const val RECLASSIFY_VERSION = 2 }
 }

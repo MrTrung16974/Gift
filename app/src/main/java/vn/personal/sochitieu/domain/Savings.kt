@@ -4,9 +4,23 @@ import vn.personal.sochitieu.data.TransactionEntity
 
 /** Tiền gửi và rút tiết kiệm: vẫn là tiền của mình, nên không phải thu, không phải chi và không tính vào hạn mức. */
 object Savings {
-    private val DEPOSIT = Regex("""\b(?:TIET KIEM|TICH KIEM|TIETKIEM|TIEN GUI (?:CO )?KY HAN|TIEN GUI ONLINE|TAT TOAN (?:SO|TIEN GUI))\b""")
+    private val DEPOSIT = Regex("""\b(?:TIET KIEM|TICH KIEM|TIETKIEM|MO TIEN GUI|TIEN GUI (?:(?:CO )?KY HAN|ONLINE|SO|TICH LUY)|TAT TOAN (?:SO|TIEN GUI))\b""")
     private val INTEREST = Regex("""\bLAI\b""")
     private val PRINCIPAL = Regex("""\b(?:GOC|TAT TOAN|RUT)\b""")
+
+    private val OPENING = Regex("""\bMO (?:SO|TIEN GUI|TK|TAI KHOAN)\b|(?<!TIEN )\bGUI (?:THEM |TIEN )?(?:TIET|TICH|GOP|VAO)\b""")
+    private val CLOSING = Regex("""\b(?:TAT TOAN|RUT)\b""")
+
+    /**
+     * Ngân hàng báo cả biến động của chính sổ tiết kiệm: sổ được cộng khi gửi, bị trừ khi tất toán.
+     * Đó là mặt kia của cùng một lần gửi hoặc rút, không phải tiền vào hay ra tài khoản thanh toán.
+     */
+    fun isSavingsAccountSide(direction: Direction, content: String): Boolean {
+        val text = content.foldVietnamese()
+        if (!DEPOSIT.containsMatchIn(text)) return false
+        val closing = CLOSING.containsMatchIn(text)
+        return if (direction == Direction.IN) !closing && OPENING.containsMatchIn(text) else closing
+    }
 
     fun matches(direction: Direction, content: String): Boolean {
         val text = content.foldVietnamese()
