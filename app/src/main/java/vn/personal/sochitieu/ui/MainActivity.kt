@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingCart
@@ -76,6 +77,7 @@ private fun MainScreen() {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val tabs = listOf(
         "Giao dịch" to Icons.AutoMirrored.Filled.List, "Hạn mức" to Icons.Default.ShoppingCart,
+        "Hàng tháng" to Icons.Default.CheckCircle,
         "Báo cáo" to Icons.Default.DateRange, "Cài đặt" to Icons.Default.Settings,
     )
     Scaffold(
@@ -91,7 +93,8 @@ private fun MainScreen() {
         when (tab) {
             0 -> HistoryScreen(m)
             1 -> BudgetScreen(m)
-            2 -> ReportScreen(m)
+            2 -> BillsScreen(m)
+            3 -> ReportScreen(m)
             else -> SettingsScreen(m)
         }
     }

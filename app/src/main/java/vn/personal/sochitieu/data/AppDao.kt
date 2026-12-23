@@ -65,6 +65,18 @@ interface AppDao {
     @Upsert suspend fun upsert(state: AlertStateEntity)
     @Query("DELETE FROM alert_state WHERE budgetId = :budgetId") suspend fun deleteAlertState(budgetId: Long)
 
+    // Khoản hàng tháng
+    /** @return id mới, hoặc -1 nếu là cập nhật. */
+    @Upsert suspend fun upsert(bill: MonthlyBillEntity): Long
+    @Delete suspend fun delete(bill: MonthlyBillEntity)
+    @Query("SELECT * FROM monthly_bills ORDER BY dueDay, id") fun observeBills(): Flow<List<MonthlyBillEntity>>
+    @Query("SELECT * FROM monthly_bills") suspend fun bills(): List<MonthlyBillEntity>
+    @Query("SELECT * FROM transactions WHERE billId = :billId") suspend fun transactionsOfBill(billId: Long): List<TransactionEntity>
+    @Query("UPDATE transactions SET billId = NULL, billMonth = NULL WHERE billId = :billId AND billManual = 0")
+    suspend fun clearAutoBill(billId: Long)
+    @Query("UPDATE transactions SET billId = NULL, billMonth = NULL, billManual = 0 WHERE billId = :billId")
+    suspend fun clearBill(billId: Long)
+
     // Hóa đơn
     @Insert suspend fun insert(receipt: ReceiptEntity)
     @Delete suspend fun delete(receipt: ReceiptEntity)
@@ -87,6 +99,7 @@ interface AppDao {
     @Insert suspend fun insertRules(items: List<CategoryRuleEntity>)
     @Insert suspend fun insertBudgets(items: List<BudgetEntity>)
     @Insert suspend fun insertReceipts(items: List<ReceiptEntity>)
+    @Insert suspend fun insertBills(items: List<MonthlyBillEntity>)
     @Insert suspend fun insertSources(items: List<BankSourceEntity>)
     @Query("DELETE FROM transactions") suspend fun clearTransactions()
     @Query("DELETE FROM rejected_pairs") suspend fun clearRejected()
@@ -95,4 +108,5 @@ interface AppDao {
     @Query("DELETE FROM alert_state") suspend fun clearAlertState()
     @Query("DELETE FROM bank_sources") suspend fun clearSources()
     @Query("DELETE FROM budgets") suspend fun clearBudgets()
+    @Query("DELETE FROM monthly_bills") suspend fun clearBills()
 }

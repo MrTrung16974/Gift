@@ -1,5 +1,6 @@
 package vn.personal.sochitieu.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -33,6 +34,28 @@ data class TransactionEntity(
     /** Đọc bằng bộ đọc chung, chưa được xác nhận: không tính vào tổng. */
     val needsReview: Boolean = false,
     val fingerprint: String = "",
+    /** Khoản hàng tháng mà giao dịch này trả, và tháng được trả (có thể khác tháng giao dịch). */
+    val billId: Long? = null,
+    val billMonth: Int? = null,
+    /** Người dùng đã tự chọn (kể cả chọn "không phải"): không tự gắn lại. */
+    @ColumnInfo(defaultValue = "0") val billManual: Boolean = false,
+)
+
+/** Khoản phải đóng hàng tháng: tiền nhà, điện, trả góp... Tháng lưu theo YearMonth.toIndex(). */
+@Serializable
+@Entity(tableName = "monthly_bills")
+data class MonthlyBillEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    /** Số tiền dự kiến; số thực đóng lấy từ giao dịch. */
+    val expectedAmount: Long,
+    val dueDay: Int,
+    /** Từ khóa nhận diện, cách nhau bằng dấu phẩy. Trống = chỉ gắn tay. */
+    val keywords: String = "",
+    val categoryId: Long? = null,
+    val startMonth: Int,
+    /** Tháng cuối còn phải đóng; null = chưa ngừng. */
+    val endMonth: Int? = null,
 )
 
 @Entity(tableName = "raw_notifications", indices = [Index("postedAt"), Index("dedupKey", unique = true)])

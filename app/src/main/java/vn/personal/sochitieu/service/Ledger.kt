@@ -10,6 +10,7 @@ import kotlinx.coroutines.sync.withLock
 import vn.personal.sochitieu.data.AppDatabase
 import vn.personal.sochitieu.data.CategoryEntity
 import vn.personal.sochitieu.data.CategoryRuleEntity
+import vn.personal.sochitieu.data.MonthlyBillEntity
 import vn.personal.sochitieu.data.RawNotificationEntity
 import vn.personal.sochitieu.data.ReceiptStore
 import vn.personal.sochitieu.data.Settings
@@ -18,12 +19,17 @@ import vn.personal.sochitieu.domain.Bank
 import vn.personal.sochitieu.domain.Categorizer
 import vn.personal.sochitieu.domain.Deduplicator
 import vn.personal.sochitieu.domain.Direction
+import vn.personal.sochitieu.domain.MonthlyBills
 import vn.personal.sochitieu.domain.TransferMatcher
 import vn.personal.sochitieu.domain.TransferState
 import vn.personal.sochitieu.domain.TxType
 import vn.personal.sochitieu.domain.defaultType
 import vn.personal.sochitieu.domain.parser.ParserRegistry
+import vn.personal.sochitieu.domain.toIndex
+import vn.personal.sochitieu.domain.toLocalDate
 import vn.personal.sochitieu.work.Work
+import java.time.YearMonth
+import java.time.ZoneId
 
 /** Nơi duy nhất ghi giao dịch. Mọi thay đổi chạy tuần tự rồi tính lại cảnh báo. */
 class Ledger(
@@ -95,7 +101,8 @@ class Ledger(
         if (direction == Direction.OUT) Categorizer.categorize(content, dao.rules()) else null
 
     private suspend fun insertAndMatch(tx: TransactionEntity): TransactionEntity {
-        val saved = tx.copy(id = dao.insert(tx))
+        val billed = withBill(tx, dao.bills())
+        val saved = billed.copy(id = dao.insert(billed))
         val opposite = if (saved.direction == Direction.IN) Direction.OUT else Direction.IN
         val pool = dao.matchPool(saved.amount, opposite, saved.bank)
         val result = TransferMatcher.match(saved, pool, dao.rejectedPairs().toSet())
@@ -104,6 +111,57 @@ class Ledger(
             return dao.transaction(saved.id)!!
         }
         return saved
+    }
+
+    /** Gắn khoản hàng tháng theo từ khóa. Chuyển nội bộ cũng được gắn, nhưng chỉ có tác dụng nếu bị tách ra. */
+    private suspend fun withBill(tx: TransactionEntity, bills: List<MonthlyBillEntity>): TransactionEntity {
+        if (tx.direction != Direction.OUT || tx.billId != null || tx.billManual) return tx
+        val bill = MonthlyBills.match(tx.content, bills) ?: return tx
+        val month = billMonthFor(tx, bill) ?: return tx
+        return tx.copy(billId = bill.id, billMonth = month, categoryId = bill.categoryId ?: tx.categoryId)
+    }
+
+    private suspend fun billMonthFor(tx: TransactionEntity, bill: MonthlyBillEntity): Int? {
+        val paid = dao.transactionsOfBill(bill.id).filter { it.id != tx.id && MonthlyBills.isPayment(it) }.mapNotNull { it.billMonth }.toSet()
+        return MonthlyBills.monthFor(bill, tx.occurredAt.toLocalDate(ZoneId.systemDefault()), paid)
+    }
+
+    /** Lưu khoản hàng tháng rồi dò lại các giao dịch đã có; lựa chọn tay của người dùng được giữ nguyên. */
+    suspend fun saveBill(bill: MonthlyBillEntity) = change {
+        val newId = dao.upsert(bill)
+        val id = if (bill.id == 0L) newId else bill.id
+        dao.clearAutoBill(id)
+        val bills = dao.bills()
+        dao.transactions().sortedBy { it.occurredAt }.forEach { tx ->
+            val billed = withBill(tx, bills)
+            // Danh mục đã có thể do người dùng chọn, nên chỉ điền khi còn trống.
+            if (billed.billId == id && tx.billId == null) dao.update(billed.copy(categoryId = tx.categoryId ?: billed.categoryId))
+        }
+    }
+
+    suspend fun deleteBill(bill: MonthlyBillEntity) = change {
+        dao.clearBill(bill.id)
+        dao.delete(bill)
+    }
+
+    /** @param month null = tự chọn tháng. bill null = không phải khoản hàng tháng. */
+    suspend fun setBill(txId: Long, bill: MonthlyBillEntity?, month: Int? = null) = change {
+        val tx = dao.transaction(txId) ?: return@change
+        val target = bill?.let { month ?: billMonthFor(tx, it) ?: YearMonth.from(tx.occurredAt.toLocalDate(ZoneId.systemDefault())).toIndex() }
+        dao.update(tx.copy(billId = bill?.id, billMonth = target, billManual = true, categoryId = bill?.categoryId ?: tx.categoryId))
+    }
+
+    /** Khoản đóng không qua thông báo ngân hàng (tiền mặt, ngân hàng khác). */
+    suspend fun payBillManually(bill: MonthlyBillEntity, month: Int, amount: Long, now: Long = System.currentTimeMillis()) = change {
+        insertAndMatch(
+            TransactionEntity(
+                bank = Bank.OTHER, direction = Direction.OUT, type = TxType.EXPENSE, amount = amount, occurredAt = now, postedAt = now,
+                content = bill.name, categoryId = bill.categoryId ?: categoryFor(Direction.OUT, bill.name),
+                fingerprint = Deduplicator.fingerprint(Bank.OTHER, Direction.OUT, amount, bill.name),
+                billId = bill.id, billMonth = month, billManual = true,
+            ),
+        )
+        Unit
     }
 
     private suspend fun linkPair(a: TransactionEntity, b: TransactionEntity, state: TransferState) {

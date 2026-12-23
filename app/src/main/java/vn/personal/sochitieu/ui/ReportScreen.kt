@@ -54,10 +54,13 @@ import vn.personal.sochitieu.domain.BudgetCalculator
 import vn.personal.sochitieu.domain.BudgetPeriod
 import vn.personal.sochitieu.domain.Csv
 import vn.personal.sochitieu.domain.DayTotal
+import vn.personal.sochitieu.domain.MonthlyBills
 import vn.personal.sochitieu.domain.ReportBuilder
 import vn.personal.sochitieu.domain.dayRange
 import vn.personal.sochitieu.domain.formatVnd
+import vn.personal.sochitieu.domain.toIndex
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 
 @Composable
@@ -67,18 +70,24 @@ fun ReportScreen(modifier: Modifier) {
     val zone = ZoneId.systemDefault()
     val txs by observe { it.observeTransactions() }
     val categories by observe { it.observeCategories() }
+    val bills by observe { it.observeBills() }
     var epochDay by rememberSaveable { mutableLongStateOf(LocalDate.now().toEpochDay()) }
     val date = LocalDate.ofEpochDay(epochDay)
     val report = remember(txs, categories, date) { ReportBuilder.daily(date, txs, categories, zone) }
     val week = remember(txs, date) { ReportBuilder.dayTotals(date.minusDays(6), 7, txs, zone) }
-    val month = remember(txs, date) {
+    val monthTxs = remember(txs, date) {
         val range = BudgetCalculator.range(BudgetPeriod.MONTH, dayRange(date, zone).start, zone)
-        ReportBuilder.byCategory(txs.filter { it.occurredAt in range })
+        txs.filter { it.occurredAt in range }
+    }
+    val month = remember(monthTxs) { ReportBuilder.byCategory(monthTxs) }
+    val split = remember(monthTxs) { MonthlyBills.split(monthTxs) }
+    val unpaid = remember(txs, bills, date) {
+        MonthlyBills.statuses(bills, YearMonth.from(date).toIndex(), txs, LocalDate.now()).filter { it.isOpen }
     }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri != null) c.scope.launch(Dispatchers.IO) {
             val message = try {
-                val csv = Csv.export(c.dao.transactions(), c.dao.categories(), zone)
+                val csv = Csv.export(c.dao.transactions(), c.dao.categories(), c.dao.bills(), zone)
                 context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(csv.toByteArray()) }
                 "Đã xuất file CSV."
             } catch (_: Exception) { "Không xuất được file CSV." }
@@ -112,17 +121,21 @@ fun ReportScreen(modifier: Modifier) {
         SectionTitle("7 ngày đến ${date.show().lowercase()}")
         WeekChart(week)
 
+        if (bills.isNotEmpty()) {
+            SectionTitle("Phải đóng và chi khác, tháng ${date.monthValue}/${date.year}")
+            val top = maxOf(split.fixed, split.other, 1)
+            BarRow("Khoản hàng tháng", split.fixed, top)
+            BarRow("Chi khác", split.other, top)
+            if (unpaid.isNotEmpty()) {
+                Hint("Còn ${unpaid.size} khoản chưa đóng, khoảng ${formatVnd(unpaid.sumOf { it.bill.expectedAmount })}.", Modifier.padding(top = 4.dp))
+            }
+        }
+
         SectionTitle("Chi theo danh mục, tháng ${date.monthValue}/${date.year}")
         if (month.isEmpty()) Hint("Chưa có khoản chi nào trong tháng này.")
         val max = month.maxOfOrNull { it.second } ?: 1
         month.forEach { (id, amount) ->
-            Column(Modifier.padding(vertical = 6.dp)) {
-                AmountRow(categories.find { it.id == id }?.name ?: "Chưa phân loại", amount)
-                Box(
-                    Modifier.fillMaxWidth(((amount.toFloat() / max)).coerceAtLeast(0.01f)).height(8.dp)
-                        .background(LocalChart.current.expense, RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)),
-                )
-            }
+            BarRow(categories.find { it.id == id }?.name ?: "Chưa phân loại", amount, max)
         }
         OutlinedButton({
             AppLock.awaitingResult = true
@@ -142,6 +155,17 @@ private fun Stat(label: String, amount: Long, modifier: Modifier) = Column(modif
 private fun AmountRow(label: String, amount: Long) = Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), Arrangement.spacedBy(12.dp)) {
     Text(label, Modifier.weight(1f))
     Text(formatVnd(amount))
+}
+
+@Composable
+private fun BarRow(label: String, amount: Long, max: Long) = Column(Modifier.padding(vertical = 6.dp)) {
+    AmountRow(label, amount)
+    if (amount > 0) {
+        Box(
+            Modifier.fillMaxWidth((amount.toFloat() / max).coerceAtLeast(0.01f)).height(8.dp)
+                .background(LocalChart.current.expense, RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)),
+        )
+    }
 }
 
 @Composable

@@ -141,7 +141,7 @@ class DomainTest {
     @Test fun csvEscapesFormulasAndQuotes() {
         assertEquals("'=SUM(A1)", Csv.cell("=SUM(A1)"))
         assertEquals("\"a,\"\"b\"\"\"", Csv.cell("a,\"b\""))
-        assertTrue(Csv.export(listOf(tx(1)), emptyList(), ZONE).startsWith("\uFEFFMã,"))
+        assertTrue(Csv.export(listOf(tx(1)), emptyList(), emptyList(), ZONE).startsWith("\uFEFFMã,"))
     }
 
     @Test fun maskHidesPersonalDataButKeepsShape() {

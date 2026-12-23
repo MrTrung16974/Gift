@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import vn.personal.sochitieu.data.CategoryEntity
+import vn.personal.sochitieu.data.MonthlyBillEntity
 import vn.personal.sochitieu.data.TransactionEntity
 import vn.personal.sochitieu.domain.Bank
 import vn.personal.sochitieu.domain.Direction
@@ -57,6 +58,8 @@ import vn.personal.sochitieu.domain.TxType
 import vn.personal.sochitieu.domain.formatVnd
 import vn.personal.sochitieu.domain.toLocalDate
 import vn.personal.sochitieu.service.BankNotificationListener
+import vn.personal.sochitieu.domain.MonthlyBills
+import vn.personal.sochitieu.domain.monthText
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
@@ -70,6 +73,7 @@ fun HistoryScreen(modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val txs by observe { it.observeTransactions() }
     val categories by observe { it.observeCategories() }
+    val bills by observe { it.observeBills() }
     val rejected by observe { it.observeRejected() }
     var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
     var openId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -113,7 +117,7 @@ fun HistoryScreen(modifier: Modifier) {
             shown.forEach { (date, list) ->
                 item(key = date.toString()) { SectionTitle(date.show()) }
                 items(list, key = { it.id }) { tx ->
-                    TransactionRow(tx, tx.linkedTransactionId?.let(byId::get), categories, tx.id in suggested, { openId = tx.id }) {
+                    TransactionRow(tx, tx.linkedTransactionId?.let(byId::get), categories, bills, tx.id in suggested, { openId = tx.id }) {
                         scope.launch { c.ledger.confirm(tx.id) }
                     }
                     HorizontalDivider()
@@ -122,7 +126,7 @@ fun HistoryScreen(modifier: Modifier) {
         }
         FloatingActionButton({ adding = true }, Modifier.align(Alignment.BottomEnd).padding(16.dp)) { Icon(Icons.Default.Add, "Thêm giao dịch") }
     }
-    openId?.let(byId::get)?.let { TransactionDialog(it, txs, categories) { openId = null } }
+    openId?.let(byId::get)?.let { TransactionDialog(it, txs, categories, bills) { openId = null } }
     if (adding) AddDialog(categories) { adding = false }
 }
 
@@ -148,7 +152,7 @@ private fun ConnectionWarning() {
 
 @Composable
 private fun TransactionRow(
-    tx: TransactionEntity, other: TransactionEntity?, categories: List<CategoryEntity>, suggested: Boolean,
+    tx: TransactionEntity, other: TransactionEntity?, categories: List<CategoryEntity>, bills: List<MonthlyBillEntity>, suggested: Boolean,
     onOpen: () -> Unit, onConfirm: () -> Unit,
 ) {
     Row(
@@ -160,8 +164,9 @@ private fun TransactionRow(
                 if (tx.type == TxType.TRANSFER) routeText(tx, other) else tx.content.ifBlank { "Không có nội dung" },
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
+            val bill = if (MonthlyBills.isPayment(tx)) bills.find { it.id == tx.billId }?.let { "${it.name} ${tx.billMonth?.let(::monthText).orEmpty()}" } else null
             val category = categories.find { it.id == tx.categoryId }?.name
-            Hint(listOfNotNull(timeText(tx.occurredAt), tx.bank.label.takeIf { tx.type != TxType.TRANSFER }, category).joinToString(" · "))
+            Hint(listOfNotNull(timeText(tx.occurredAt), tx.bank.label.takeIf { tx.type != TxType.TRANSFER }, category, bill).joinToString(" · "))
             val status = when {
                 tx.transferState == TransferState.PENDING -> "Đang chờ khớp chuyển nội bộ"
                 tx.transferState == TransferState.AUTO -> "Tự ghép là chuyển nội bộ"
@@ -190,7 +195,9 @@ private fun signedAmount(tx: TransactionEntity) = when (tx.type) {
 }
 
 @Composable
-private fun TransactionDialog(tx: TransactionEntity, all: List<TransactionEntity>, categories: List<CategoryEntity>, onClose: () -> Unit) {
+private fun TransactionDialog(
+    tx: TransactionEntity, all: List<TransactionEntity>, categories: List<CategoryEntity>, bills: List<MonthlyBillEntity>, onClose: () -> Unit,
+) {
     val c = rememberContainer()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -242,6 +249,23 @@ private fun TransactionDialog(tx: TransactionEntity, all: List<TransactionEntity
                     SectionTitle("Danh mục")
                     Choices<CategoryEntity?>(listOf(null) + categories, categories.find { it.id == tx.categoryId }, { it?.name ?: "Chưa phân loại" }) {
                         scope.launch { c.ledger.setCategory(tx.id, it?.id) }
+                    }
+                    SectionTitle("Khoản hàng tháng")
+                    if (bills.isEmpty()) {
+                        Hint("Thêm khoản phải đóng ở mục Hàng tháng để gắn giao dịch này.")
+                    } else {
+                        val bill = bills.find { it.id == tx.billId }
+                        Choices<MonthlyBillEntity?>(listOf(null) + bills, bill, { it?.name ?: "Không phải" }) {
+                            scope.launch { c.ledger.setBill(tx.id, it) }
+                        }
+                        val month = tx.billMonth
+                        if (bill != null && month != null) {
+                            Hint("Đóng cho tháng ${monthText(month)}")
+                            Row {
+                                TextButton({ scope.launch { c.ledger.setBill(tx.id, bill, month - 1) } }) { Text("Tháng trước") }
+                                TextButton({ scope.launch { c.ledger.setBill(tx.id, bill, month + 1) } }) { Text("Tháng sau") }
+                            }
+                        }
                     }
                 }
                 ReceiptSection(tx.id)

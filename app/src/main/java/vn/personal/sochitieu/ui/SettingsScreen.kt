@@ -275,7 +275,7 @@ private fun BackupPage() {
         if (password != null) { AppLock.awaitingResult = true; create.launch("so-chi-tieu-${LocalDate.now()}.sctbackup") }
     }
 
-    Hint("File gồm giao dịch, hạn mức, danh mục và ảnh hóa đơn, được mã hóa bằng mật khẩu bạn đặt. Quên mật khẩu thì không thể khôi phục.", Modifier.padding(vertical = 8.dp))
+    Hint("File gồm giao dịch, hạn mức, khoản hàng tháng, danh mục và ảnh hóa đơn, được mã hóa bằng mật khẩu bạn đặt. Quên mật khẩu thì không thể khôi phục.", Modifier.padding(vertical = 8.dp))
     Button({ askExport = true }, enabled = !busy) { Text("Tạo bản sao lưu") }
     TextButton({ AppLock.awaitingResult = true; pick.launch(arrayOf("*/*")) }, enabled = !busy) { Text("Khôi phục từ file") }
     if (busy) Hint("Đang xử lý…")

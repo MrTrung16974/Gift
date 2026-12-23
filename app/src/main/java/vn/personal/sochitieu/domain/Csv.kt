@@ -1,6 +1,7 @@
 package vn.personal.sochitieu.domain
 
 import vn.personal.sochitieu.data.CategoryEntity
+import vn.personal.sochitieu.data.MonthlyBillEntity
 import vn.personal.sochitieu.data.TransactionEntity
 import java.time.Instant
 import java.time.ZoneId
@@ -9,9 +10,10 @@ import java.time.format.DateTimeFormatter
 object Csv {
     private val FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 
-    fun export(txs: List<TransactionEntity>, categories: List<CategoryEntity>, zone: ZoneId): String {
+    fun export(txs: List<TransactionEntity>, categories: List<CategoryEntity>, bills: List<MonthlyBillEntity>, zone: ZoneId): String {
         val names = categories.associate { it.id to it.name }
-        val header = listOf("Mã", "Thời gian", "Ngân hàng", "Loại", "Chiều", "Số tiền", "Phí", "Số dư", "Danh mục", "Nội dung", "Mã liên kết", "Cần xem lại")
+        val billNames = bills.associate { it.id to it.name }
+        val header = listOf("Mã", "Thời gian", "Ngân hàng", "Loại", "Chiều", "Số tiền", "Phí", "Số dư", "Danh mục", "Nội dung", "Mã liên kết", "Cần xem lại", "Khoản hàng tháng", "Đóng cho tháng")
         val rows = txs.sortedBy { it.occurredAt }.map { t ->
             listOf(
                 t.id.toString(),
@@ -22,6 +24,8 @@ object Csv {
                 t.amount.toString(), t.feeAmount.toString(), t.balance?.toString().orEmpty(),
                 t.categoryId?.let(names::get).orEmpty(), t.content,
                 t.linkedTransactionId?.toString().orEmpty(), if (t.needsReview) "Có" else "",
+                if (MonthlyBills.isPayment(t)) t.billId?.let(billNames::get).orEmpty() else "",
+                if (MonthlyBills.isPayment(t)) t.billMonth?.let { monthOf(it).toString() }.orEmpty() else "",
             )
         }
         // BOM để Excel nhận đúng UTF-8.

@@ -26,8 +26,10 @@ data class BackupData(
     val budgets: List<BudgetEntity>,
     val receipts: List<ReceiptEntity>,
     val sources: List<BankSourceEntity>,
+    /** Có từ phiên bản 2; file cũ không có trường này. */
+    val bills: List<MonthlyBillEntity> = emptyList(),
 ) {
-    companion object { const val VERSION = 1 }
+    companion object { const val VERSION = 2 }
 }
 
 class Backup(private val context: Context, private val db: AppDatabase, private val receipts: ReceiptStore) {
@@ -40,7 +42,7 @@ class Backup(private val context: Context, private val db: AppDatabase, private 
                 BackupData(
                     transactions = dao.transactions(), rejectedPairs = dao.rejectedPairs(), ownAccounts = dao.ownAccounts(),
                     categories = dao.categories(), rules = dao.rules(), budgets = dao.budgets(),
-                    receipts = dao.receipts(), sources = dao.sources(),
+                    receipts = dao.receipts(), sources = dao.sources(), bills = dao.bills(),
                 )
             }
             ZipOutputStream(zip.outputStream()).use { out ->
@@ -88,10 +90,10 @@ class Backup(private val context: Context, private val db: AppDatabase, private 
     private suspend fun replaceAll(d: BackupData) {
         // Xóa bảng cha sẽ kéo theo receipts và category_rules.
         dao.clearTransactions(); dao.clearRejected(); dao.clearOwnAccounts(); dao.clearBudgets()
-        dao.clearCategories(); dao.clearAlertState(); dao.clearSources()
+        dao.clearCategories(); dao.clearAlertState(); dao.clearSources(); dao.clearBills()
         dao.insertCategories(d.categories); dao.insertRules(d.rules); dao.insertBudgets(d.budgets)
         dao.insertTransactions(d.transactions); dao.insertReceipts(d.receipts); dao.insertRejected(d.rejectedPairs)
-        dao.insertOwnAccounts(d.ownAccounts); dao.insertSources(d.sources)
+        dao.insertOwnAccounts(d.ownAccounts); dao.insertSources(d.sources); dao.insertBills(d.bills)
     }
 
     private inline fun <T> withTemp(block: (File) -> T): T {

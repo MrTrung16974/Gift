@@ -14,6 +14,7 @@ import androidx.work.workDataOf
 import vn.personal.sochitieu.container
 import vn.personal.sochitieu.data.Settings
 import vn.personal.sochitieu.domain.BudgetCalculator
+import vn.personal.sochitieu.domain.MonthlyBills
 import vn.personal.sochitieu.domain.ReportBuilder
 import vn.personal.sochitieu.domain.TransferMatcher
 import vn.personal.sochitieu.domain.dayRange
@@ -96,6 +97,10 @@ class DailyReportWorker(context: Context, params: WorkerParameters) : CoroutineW
                 val left = b.limitAmount - BudgetCalculator.spent(b, all, range)
                 val name = b.categoryId?.let { id -> categories.find { it.id == id }?.name } ?: "Tổng"
                 add("Hạn mức $name/${b.period.label.lowercase()}: " + if (left >= 0) "còn ${left * 100 / b.limitAmount}%" else "vượt ${formatVnd(-left)}")
+            }
+            val today = LocalDate.now(zone)
+            MonthlyBills.needingAttention(c.dao.bills(), all, today).forEach {
+                add("${it.bill.name}: ${MonthlyBills.dueText(it.due, today)}, khoảng ${formatVnd(it.bill.expectedAmount)}")
             }
             if (late > 0) add("Chi thêm sau báo cáo trước: ${formatVnd(late)}")
             if (report.needsReview > 0) add("${report.needsReview} giao dịch cần xem lại, chưa tính vào tổng")

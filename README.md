@@ -24,6 +24,12 @@ App sẽ phát hiện và báo. Có hai cách xử lý:
 
 2. Tắt "Thông báo nâng cao" trong cài đặt Thông báo. Mọi app có quyền đọc thông báo khi đó đều đọc được OTP.
 
+## Khoản hàng tháng
+
+Mỗi khoản có số tiền dự kiến, ngày đến hạn và từ khóa. Khoản chi có từ khóa khớp được tự gắn vào khoản đó, cho tháng
+chưa đóng có hạn gần nhất (sớm tối đa 10 ngày, trễ tối đa 20 ngày); sai thì sửa trong chi tiết giao dịch.
+Lời nhắc quá hạn và sắp đến hạn (3 ngày) nằm trong thông báo báo cáo hàng ngày.
+
 ## Thêm bộ đọc cho một ngân hàng
 
 1. Trong app: Cài đặt → Mẫu thông báo → Tạo bản đã che, kiểm tra kỹ rồi chia sẻ.

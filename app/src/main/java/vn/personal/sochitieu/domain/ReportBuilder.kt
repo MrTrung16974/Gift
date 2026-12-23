@@ -40,7 +40,7 @@ object ReportBuilder {
             date = date,
             income = txs.sumOf(::incomeOf),
             expense = txs.sumOf(BudgetCalculator::spentOf),
-            bills = txs.filter { it.type == TxType.EXPENSE && !it.needsReview && it.categoryId in billIds },
+            bills = txs.filter { it.type == TxType.EXPENSE && !it.needsReview && (it.categoryId in billIds || it.billId != null) },
             transfers = transfers,
             needsReview = txs.count { it.needsReview },
         )
