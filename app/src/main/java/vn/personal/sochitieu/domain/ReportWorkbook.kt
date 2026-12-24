@@ -56,7 +56,8 @@ object ReportWorkbook {
         fun percent(amount: Long): Cell? = plan.percentOfIncome(amount)?.let { Percent(it) }
         val rows = buildList<List<Cell?>> {
             add(listOf("Tháng ${plan.month.monthValue}/${plan.month.year}", "Tỷ lệ", "Được chia", "Đã dùng", "Sắp đóng, để dành", "Còn lại").map { Text(it, bold = true) })
-            add(listOf(Text("Thu nhập", bold = true), percent(plan.income), Money(plan.income, bold = true)))
+            add(listOf(Text("Tiền lương đem chia", bold = true), percent(plan.income), Money(plan.income, bold = true)))
+            if (plan.otherIncome > 0) add(listOf(Text("Thưởng, thu khác (để riêng)"), null, Money(plan.otherIncome)))
             plan.lines.forEach {
                 add(listOf(Text(it.group.name), percent(it.planned), Money(it.planned), Money(it.used), Money(it.due), Money(it.remaining)))
             }
@@ -66,19 +67,20 @@ object ReportWorkbook {
             if (plan.unassigned > 0) add(listOf(Text("Chưa xếp vào khoản nào"), null, null, Money(plan.unassigned)))
             add(emptyList())
             add(listOf(Text("Chi phí cố định"), percent(plan.fixedCost), Money(plan.fixedCost)))
+            if (plan.fromExtra > 0) add(listOf(Text("Để dành từ thưởng, thu khác"), null, Money(plan.fromExtra)))
             add(listOf(Text("Số dư còn lại", bold = true), percent(plan.left), Money(plan.left, bold = true)))
         }
         return Xlsx.Sheet("Kế hoạch tháng", listOf(26, 10, 16, 16, 16, 16), rows, frozen = 1)
     }
 
     private fun bankSheet(report: PeriodReport) = Xlsx.Sheet(
-        "Theo ngân hàng", listOf(16, 16, 16, 18, 18, 16, 16, 16),
+        "Theo ngân hàng", listOf(16, 16, 16, 18, 18, 16, 16, 16, 16),
         listOf(
-            listOf("Ngân hàng", "Thu", "Chi", "Nhận nội bộ", "Chuyển nội bộ", "Gửi tiết kiệm", "Rút tiết kiệm", "Biến động").map { Text(it, bold = true) },
+            listOf("Ngân hàng", "Thu", "Chi", "Nhận nội bộ", "Chuyển nội bộ", "Gửi tiết kiệm", "Rút tiết kiệm", "Được trả lại", "Biến động").map { Text(it, bold = true) },
         ) + report.banks.map {
             listOf(
                 Text(it.bank.label), Money(it.income), Money(it.expense), Money(it.transferIn), Money(it.transferOut),
-                Money(it.savingsIn), Money(it.savingsOut), Money(it.net, bold = true),
+                Money(it.savingsIn), Money(it.savingsOut), Money(it.repaid), Money(it.net, bold = true),
             )
         },
         frozen = 1,

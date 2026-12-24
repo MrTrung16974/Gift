@@ -32,6 +32,11 @@ interface AppDao {
         AND occurredAt BETWEEN :from AND :until""")
     suspend fun similar(bank: Bank, direction: Direction, amount: Long, from: Long, until: Long): List<TransactionEntity>
 
+    /** Giao dịch có dính tới chia tiền với người khác. */
+    @Query("""SELECT * FROM transactions WHERE repaysId IS NOT NULL OR people > 0 OR owed > 0 OR reimbursed > 0
+        OR id IN (SELECT repaysId FROM transactions WHERE repaysId IS NOT NULL)""")
+    suspend fun splitTransactions(): List<TransactionEntity>
+
     // Thông báo thô
     /** @return -1 nếu thông báo này đã được lưu. */
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertRaw(raw: RawNotificationEntity): Long
@@ -99,6 +104,13 @@ interface AppDao {
     @Query("DELETE FROM plan_groups WHERE id = :id") suspend fun deletePlanGroup(id: Long)
     @Query("SELECT * FROM plan_groups ORDER BY position, id") fun observePlanGroups(): Flow<List<PlanGroupEntity>>
     @Query("SELECT * FROM plan_groups ORDER BY position, id") suspend fun planGroups(): List<PlanGroupEntity>
+    @Insert suspend fun insert(goal: GoalEntity): Long
+    @Update suspend fun update(goal: GoalEntity)
+    @Query("DELETE FROM goals WHERE id = :id") suspend fun deleteGoal(id: Long)
+    @Query("SELECT * FROM goals ORDER BY id") fun observeGoals(): Flow<List<GoalEntity>>
+    @Query("SELECT * FROM goals ORDER BY id") suspend fun goals(): List<GoalEntity>
+    @Query("UPDATE plan_groups SET goalId = NULL WHERE goalId = :goalId") suspend fun clearGoalOnPlanGroups(goalId: Long)
+    @Query("UPDATE plan_groups SET goalId = :goalId WHERE id IN (:ids)") suspend fun setPlanGroupGoal(ids: List<Long>, goalId: Long)
     @Query("UPDATE categories SET planGroupId = NULL WHERE planGroupId = :groupId") suspend fun clearPlanGroupOnCategories(groupId: Long)
     @Query("UPDATE monthly_bills SET planGroupId = NULL WHERE planGroupId = :groupId") suspend fun clearPlanGroupOnBills(groupId: Long)
     @Query("UPDATE categories SET planGroupId = :groupId WHERE id IN (:ids)") suspend fun setCategoryPlanGroup(ids: List<Long>, groupId: Long)
@@ -140,6 +152,7 @@ interface AppDao {
     @Insert suspend fun insertBills(items: List<MonthlyBillEntity>)
     @Insert suspend fun insertBalanceChecks(items: List<BalanceCheckEntity>)
     @Insert suspend fun insertPlanGroups(items: List<PlanGroupEntity>)
+    @Insert suspend fun insertGoals(items: List<GoalEntity>)
     @Insert suspend fun insertSources(items: List<BankSourceEntity>)
     @Query("DELETE FROM transactions") suspend fun clearTransactions()
     @Query("DELETE FROM rejected_pairs") suspend fun clearRejected()
@@ -151,4 +164,5 @@ interface AppDao {
     @Query("DELETE FROM monthly_bills") suspend fun clearBills()
     @Query("DELETE FROM balance_checks") suspend fun clearBalanceChecks()
     @Query("DELETE FROM plan_groups") suspend fun clearPlanGroups()
+    @Query("DELETE FROM goals") suspend fun clearGoals()
 }

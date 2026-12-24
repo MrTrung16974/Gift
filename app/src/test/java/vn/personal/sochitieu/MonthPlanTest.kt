@@ -27,7 +27,7 @@ class MonthPlanTest {
     private val loose = CategoryEntity(2, "Lặt vặt")
     private fun bill(id: Long, amount: Long, group: String?) =
         MonthlyBillEntity(id, "b$id", amount, dueDay = 25, startMonth = month.toIndex(), planGroupId = group?.let(::groupId))
-    private fun income(amount: Long, bank: Bank = Bank.MB) = tx(100, bank, Direction.IN, amount)
+    private fun income(amount: Long, bank: Bank = Bank.MB) = tx(100, bank, Direction.IN, amount, content = "Luong thang 12")
     private fun plan(txs: List<vn.personal.sochitieu.data.TransactionEntity>, bills: List<MonthlyBillEntity> = emptyList(), of: YearMonth = month, on: LocalDate = today) =
         MonthPlan.build(of, txs, groups, listOf(food, loose), bills, on, ZONE)
     private fun MonthPlan.line(name: String) = lines.single { it.group.name == name }

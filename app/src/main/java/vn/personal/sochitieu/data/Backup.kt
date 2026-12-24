@@ -34,8 +34,10 @@ data class BackupData(
     val planGroups: List<PlanGroupEntity> = emptyList(),
     /** Có từ phiên bản 9: sổ trong file đã phân loại theo cách nào; 0 thì phân loại lại sau khi khôi phục. */
     val reclassifiedVersion: Int = 0,
+    /** Có từ phiên bản 10. */
+    val goals: List<GoalEntity> = emptyList(),
 ) {
-    companion object { const val VERSION = 9 }
+    companion object { const val VERSION = 11 }
 }
 
 class Backup(private val context: Context, private val db: AppDatabase, private val receipts: ReceiptStore, private val settings: Settings) {
@@ -50,6 +52,7 @@ class Backup(private val context: Context, private val db: AppDatabase, private 
                     categories = dao.categories(), rules = dao.rules(), budgets = dao.budgets(),
                     receipts = dao.receipts(), sources = dao.sources(), bills = dao.bills(), balanceChecks = dao.balanceChecks(),
                     planGroups = dao.planGroups(), reclassifiedVersion = settings.reclassifiedVersion,
+                    goals = dao.goals(),
                 )
             }
             ZipOutputStream(zip.outputStream()).use { out ->
@@ -99,11 +102,11 @@ class Backup(private val context: Context, private val db: AppDatabase, private 
         // Xóa bảng cha sẽ kéo theo receipts và category_rules.
         dao.clearTransactions(); dao.clearRejected(); dao.clearOwnAccounts(); dao.clearBudgets()
         dao.clearCategories(); dao.clearAlertState(); dao.clearSources(); dao.clearBills(); dao.clearBalanceChecks()
-        dao.clearPlanGroups()
+        dao.clearPlanGroups(); dao.clearGoals()
         dao.insertCategories(d.categories); dao.insertRules(d.rules); dao.insertBudgets(d.budgets)
         dao.insertTransactions(d.transactions); dao.insertReceipts(d.receipts); dao.insertRejected(d.rejectedPairs)
         dao.insertOwnAccounts(d.ownAccounts); dao.insertSources(d.sources); dao.insertBills(d.bills); dao.insertBalanceChecks(d.balanceChecks)
-        dao.insertPlanGroups(d.planGroups)
+        dao.insertPlanGroups(d.planGroups); dao.insertGoals(d.goals)
     }
 
     private inline fun <T> withTemp(block: (File) -> T): T {

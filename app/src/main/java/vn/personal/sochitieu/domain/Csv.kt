@@ -13,7 +13,7 @@ object Csv {
     fun export(txs: List<TransactionEntity>, categories: List<CategoryEntity>, bills: List<MonthlyBillEntity>, zone: ZoneId): String {
         val names = categories.associate { it.id to it.name }
         val billNames = bills.associate { it.id to it.name }
-        val header = listOf("Mã", "Thời gian", "Ngân hàng", "Loại", "Chiều", "Số tiền", "Phí", "Số dư", "Danh mục", "Nội dung", "Mã liên kết", "Cần xem lại", "Khoản hàng tháng", "Đóng cho tháng")
+        val header = listOf("Mã", "Thời gian", "Ngân hàng", "Loại", "Chiều", "Số tiền", "Phí", "Số dư", "Danh mục", "Nội dung", "Mã liên kết", "Cần xem lại", "Khoản hàng tháng", "Đóng cho tháng", "Đã được trả lại", "Trả cho mã")
         val rows = txs.sortedBy { it.occurredAt }.map { t ->
             listOf(
                 t.id.toString(),
@@ -26,6 +26,7 @@ object Csv {
                 t.linkedTransactionId?.toString().orEmpty(), if (t.needsReview) "Có" else "",
                 if (MonthlyBills.isPayment(t)) t.billId?.let(billNames::get).orEmpty() else "",
                 if (MonthlyBills.isPayment(t)) t.billMonth?.let { monthOf(it).toString() }.orEmpty() else "",
+                if (t.reimbursed > 0) t.reimbursed.toString() else "", t.repaysId?.toString().orEmpty(),
             )
         }
         // BOM để Excel nhận đúng UTF-8.

@@ -5,7 +5,7 @@ import vn.personal.sochitieu.data.CategoryRuleEntity
 object Categorizer {
     /** Từ khóa dài hơn được ưu tiên, để "GRABFOOD" thắng "GRAB". */
     fun categorize(content: String, rules: List<CategoryRuleEntity>): Long? {
-        val folded = content.foldVietnamese()
+        val folded = content.foldForKeywords()
         return rules.sortedByDescending { it.keyword.length }
             .firstOrNull { containsWord(folded, it.keyword.foldVietnamese()) }
             ?.categoryId

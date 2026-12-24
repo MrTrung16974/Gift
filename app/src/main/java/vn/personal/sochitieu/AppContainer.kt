@@ -40,6 +40,7 @@ class App : Application() {
             container.ledger.settlePending()
             container.ledger.reclassifyOnce()
             container.ledger.labelOldCategories()
+            container.ledger.matchRefunds()
         }
     }
 }

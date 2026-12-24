@@ -87,6 +87,7 @@ import vn.personal.sochitieu.domain.Bucket
 import vn.personal.sochitieu.domain.MonthPlan
 import vn.personal.sochitieu.domain.BudgetCalculator
 import vn.personal.sochitieu.domain.Csv
+import vn.personal.sochitieu.domain.Goals
 import vn.personal.sochitieu.domain.MonthlyBills
 import vn.personal.sochitieu.domain.PeriodKind
 import vn.personal.sochitieu.domain.PeriodReport
@@ -121,6 +122,7 @@ fun ReportScreen(modifier: Modifier) {
     val categories by observe { it.observeCategories() }
     val bills by observe { it.observeBills() }
     val groups by observe { it.observePlanGroups() }
+    val goals by observe { it.observeGoals() }
 
     var kind by rememberSaveable { mutableStateOf(PeriodKind.MONTH) }
     var anchorDay by rememberSaveable { mutableLongStateOf(today.toEpochDay()) }
@@ -129,6 +131,7 @@ fun ReportScreen(modifier: Modifier) {
     var picking by remember { mutableStateOf(false) }
     var bank by rememberSaveable { mutableStateOf<Bank?>(null) }
     var editingPlan by remember { mutableStateOf(false) }
+    var pickingIncome by remember { mutableStateOf(false) }
 
     val anchor = LocalDate.ofEpochDay(anchorDay)
     val period = if (kind == PeriodKind.CUSTOM) {
@@ -156,6 +159,10 @@ fun ReportScreen(modifier: Modifier) {
         } else {
             null
         }
+    }
+    // Mục tiêu tính đến hiện tại nên chỉ hiện ở tháng này.
+    val goalProgress = remember(goals, txs, groups, categories, bills, today) {
+        if (goals.isEmpty()) emptyList() else Goals(txs, groups, categories, bills, zone).let { g -> goals.map { g.progress(it, today) } }
     }
     val split = remember(report) { MonthlyBills.split(report.txs) }
     val unpaid = remember(txs, bills, period, today) {
@@ -185,6 +192,7 @@ fun ReportScreen(modifier: Modifier) {
     }
 
     if (editingPlan) PlanEditorSheet(groups, categories, bills) { editingPlan = false }
+    if (pickingIncome) PlanIncomeSheet(txs, period.range(zone)) { pickingIncome = false }
     if (picking) {
         PeriodPicker(period, today, onDismiss = { picking = false }) { from, to ->
             if (kind == PeriodKind.CUSTOM) { customFrom = from.toEpochDay(); customTo = to.toEpochDay() } else anchorDay = from.toEpochDay()
@@ -266,7 +274,8 @@ fun ReportScreen(modifier: Modifier) {
 
         if (plan != null) {
             PlanHero(plan, report.needsReview)
-            PlanCard(plan) { editingPlan = true }
+            PlanCard(plan, onPickIncome = { pickingIncome = true }) { editingPlan = true }
+            if (isCurrent) GoalCard(goalProgress, groups)
         } else {
             HeroBannerCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -497,7 +506,7 @@ private fun BankFlowRow(flow: BankFlow, hidden: Boolean, modifier: Modifier) {
         listOf(
             Triple("Thu", flow.income, "+"), Triple("Chi", flow.expense, "−"),
             Triple("Nhận nội bộ", flow.transferIn, "+"), Triple("Chuyển nội bộ đi", flow.transferOut, "−"),
-            Triple("Gửi tiết kiệm", flow.savingsIn, "−"), Triple("Rút tiết kiệm", flow.savingsOut, "+"),
+            Triple("Gửi tiết kiệm", flow.savingsIn, "−"), Triple("Rút tiết kiệm", flow.savingsOut, "+"), Triple("Được trả lại", flow.repaid, "+"),
         ).filter { it.second > 0 }.forEach { (label, amount, sign) ->
             Row(Modifier.fillMaxWidth()) {
                 Hint(label, Modifier.weight(1f))

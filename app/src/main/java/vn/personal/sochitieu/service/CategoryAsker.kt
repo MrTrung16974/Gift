@@ -12,15 +12,18 @@ import kotlinx.coroutines.launch
 import vn.personal.sochitieu.container
 import vn.personal.sochitieu.data.AppDao
 import vn.personal.sochitieu.data.TransactionEntity
+import vn.personal.sochitieu.domain.Splits
 import vn.personal.sochitieu.domain.TransferState
 import vn.personal.sochitieu.domain.TxType
 import vn.personal.sochitieu.domain.formatVnd
+import vn.personal.sochitieu.domain.toLocalDate
 import vn.personal.sochitieu.ui.MainActivity
+import java.time.ZoneId
 
 /** Hỏi ngay trên thông báo khi không đoán được danh mục của một khoản chi vừa ghi. */
 class CategoryAsker(private val context: Context, private val dao: AppDao) {
 
-    private fun open(tx: TransactionEntity?) = tx != null && tx.type == TxType.EXPENSE && tx.categoryId == null && tx.billId == null &&
+    private fun open(tx: TransactionEntity?) = tx != null && tx.type == TxType.EXPENSE && tx.categoryId == null && tx.billId == null && tx.reimbursed < tx.amount &&
         tx.transferState != TransferState.PENDING
 
     /** @param suggestions danh mục hợp nhất đứng trước; thiếu thì thêm các danh mục hay dùng. */
@@ -33,14 +36,7 @@ class CategoryAsker(private val context: Context, private val dao: AppDao) {
         val choices = (suggestions + common + categories.keys).distinct().mapNotNull(categories::get).take(BUTTONS)
         val title = "Vừa chi ${formatVnd(tx.amount)}, vào mục nào?"
         val builder = Notifications.builder(context, Notifications.ASK, title, "${tx.content}\nMục khác: chạm vào đây.", "Mở ứng dụng để chọn mục")
-            .setContentIntent(
-                PendingIntent.getActivity(
-                    context, id.toInt(),
-                    Intent(context, MainActivity::class.java).setData("sochitieu:tx/$id".toUri()).putExtra(MainActivity.OPEN_TX, id)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                    PendingIntent.FLAG_IMMUTABLE,
-                ),
-            )
+            .setContentIntent(openTx(id))
         choices.forEach { c ->
             val pick = Intent(context, CategoryPickReceiver::class.java).setData("sochitieu:tx/$id/${c.id}".toUri())
                 .putExtra(CategoryPickReceiver.TX, id).putExtra(CategoryPickReceiver.CATEGORY, c.id)
@@ -50,11 +46,41 @@ class CategoryAsker(private val context: Context, private val dao: AppDao) {
         refresh() // Có thể vừa được ghép thành chuyển nội bộ trong lúc dựng thông báo.
     }
 
-    /** Gỡ câu hỏi đã có lời đáp: đã chọn mục, đã xóa, hoặc hóa ra là chuyển nội bộ, tiết kiệm. */
+    /** Tiền vừa vào mà đang có khoản chờ người khác trả lại: hỏi có phải tiền trả không. */
+    suspend fun askRepayment(id: Long, now: Long = System.currentTimeMillis()) {
+        val tx = dao.transaction(id) ?: return
+        if (now - tx.postedAt > MAX_AGE) return
+        val waiting = Splits.worthAsking(tx, dao.transactions()).take(BUTTONS).ifEmpty { return }
+        val names = dao.categories().associate { it.id to it.name }
+        val title = "Vừa nhận ${formatVnd(tx.amount)}, trả lại cho khoản nào?"
+        val builder = Notifications.builder(context, Notifications.ASK, title, "${tx.content}\nKhông phải tiền trả lại: bỏ qua thông báo này.", "Mở ứng dụng để chọn khoản")
+            .setContentIntent(openTx(id))
+        waiting.forEach { expense ->
+            val date = expense.occurredAt.toLocalDate(ZoneId.systemDefault())
+            val pick = Intent(context, CategoryPickReceiver::class.java).setData("sochitieu:repay/$id/${expense.id}".toUri())
+                .putExtra(CategoryPickReceiver.TX, id).putExtra(CategoryPickReceiver.EXPENSE, expense.id)
+            builder.addAction(0, "${names[expense.categoryId] ?: expense.content.take(14)} ${date.dayOfMonth}/${date.monthValue}", PendingIntent.getBroadcast(context, 0, pick, PendingIntent.FLAG_IMMUTABLE))
+        }
+        Notifications.post(context, idOf(id), builder.build())
+        refresh()
+    }
+
+    private fun openTx(id: Long) = PendingIntent.getActivity(
+        context, id.toInt(),
+        Intent(context, MainActivity::class.java).setData("sochitieu:tx/$id".toUri()).putExtra(MainActivity.OPEN_TX, id)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    /** Gỡ câu hỏi đã có lời đáp: đã chọn mục, đã gắn tiền trả lại, đã xóa, hoặc hóa ra là chuyển nội bộ, tiết kiệm. */
     suspend fun refresh() {
         context.getSystemService(NotificationManager::class.java).activeNotifications
             .filter { it.id >= BASE_ID && it.notification.channelId == Notifications.ASK }
-            .forEach { if (!open(dao.transaction((it.id - BASE_ID).toLong()))) NotificationManagerCompat.from(context).cancel(it.id) }
+            .forEach {
+                val tx = dao.transaction((it.id - BASE_ID).toLong())
+                val asking = open(tx) || (tx?.type == TxType.INCOME && Splits.worthAsking(tx, dao.transactions()).isNotEmpty())
+                if (!asking) NotificationManagerCompat.from(context).cancel(it.id)
+            }
     }
 
     private fun idOf(txId: Long) = BASE_ID + txId.toInt()
@@ -72,11 +98,12 @@ class CategoryPickReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val tx = intent.getLongExtra(TX, 0)
         val category = intent.getLongExtra(CATEGORY, 0)
+        val expense = intent.getLongExtra(EXPENSE, 0)
         val container = context.container
         val pending = goAsync()
         container.scope.launch {
             try {
-                container.ledger.pickCategory(tx, category)
+                if (expense != 0L) container.ledger.setRepays(tx, expense) else container.ledger.pickCategory(tx, category)
             } catch (e: Exception) {
                 Log.e("CategoryPick", "Không lưu được danh mục", e)
             } finally {
@@ -85,5 +112,5 @@ class CategoryPickReceiver : BroadcastReceiver() {
         }
     }
 
-    companion object { const val TX = "tx"; const val CATEGORY = "category" }
+    companion object { const val TX = "tx"; const val CATEGORY = "category"; const val EXPENSE = "expense" }
 }

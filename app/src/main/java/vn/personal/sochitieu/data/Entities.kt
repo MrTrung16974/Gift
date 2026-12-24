@@ -45,6 +45,15 @@ data class TransactionEntity(
     /** Số tài khoản, tên người nhận đọc được từ thông báo hoặc biên lai; xem Payee. */
     @ColumnInfo(defaultValue = "") val payee: String = "",
     @ColumnInfo(defaultValue = "NONE") val categorySource: CategorySource = CategorySource.NONE,
+    /** Khoản chi chia cho mấy người, gồm cả mình; 0 = không chia. Xem Splits. */
+    @ColumnInfo(defaultValue = "0") val people: Int = 0,
+    /** Tổng tiền chờ người khác trả lại, và số đã nhận. [reimbursed] do Ledger tính, không sửa tay. */
+    @ColumnInfo(defaultValue = "0") val owed: Long = 0,
+    @ColumnInfo(defaultValue = "0") val reimbursed: Long = 0,
+    /** Khoản tiền vào này là người khác trả lại cho khoản chi nào. */
+    val repaysId: Long? = null,
+    /** Người dùng chọn có đem khoản thu này chia theo kế hoạch tháng không; null = tự đoán, xem PlanIncome. */
+    val inPlan: Boolean? = null,
 )
 
 /** Khoản phải đóng hàng tháng: tiền nhà, điện, trả góp... Tháng lưu theo YearMonth.toIndex(). */
@@ -82,6 +91,19 @@ data class PlanGroupEntity(
     /** Nhóm nhận các khoản gửi tiết kiệm. */
     val isSavings: Boolean = false,
     val position: Int = 0,
+    /** Mục tiêu tích lũy nhận tiền của nhóm này. */
+    val goalId: Long? = null,
+)
+
+/** Mục tiêu tích lũy. Số hiện có = [saved] + tiền vào các nhóm nối với nó sau [since]. */
+@Serializable
+@Entity(tableName = "goals")
+data class GoalEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val target: Long,
+    val saved: Long = 0,
+    val since: Long = 0,
 )
 
 @Entity(tableName = "raw_notifications", indices = [Index("postedAt"), Index("dedupKey", unique = true)])

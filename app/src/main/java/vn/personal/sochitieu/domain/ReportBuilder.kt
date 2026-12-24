@@ -41,7 +41,7 @@ data class MonthlyOverview(
 }
 
 object ReportBuilder {
-    fun incomeOf(tx: TransactionEntity) = if (tx.type == TxType.INCOME && !tx.needsReview) tx.amount else 0
+    fun incomeOf(tx: TransactionEntity) = if (tx.type == TxType.INCOME && !tx.needsReview && !Splits.isRepayment(tx)) tx.amount else 0
 
     fun daily(date: LocalDate, all: List<TransactionEntity>, categories: List<CategoryEntity>, zone: ZoneId): DailyReport {
         val range = dayRange(date, zone)

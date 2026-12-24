@@ -24,7 +24,7 @@ data class PlanLine(
 }
 
 /**
- * Tiền thu vào trong tháng, trừ chi phí cố định, rồi chia phần còn lại theo tỷ lệ.
+ * Tiền lương trong tháng (xem PlanIncome), trừ chi phí cố định, rồi chia phần còn lại theo tỷ lệ.
  * Tính trên mọi ngân hàng, vì tiền thường vào một nơi và chi ở nơi khác.
  */
 data class MonthPlan(
@@ -38,6 +38,10 @@ data class MonthPlan(
     val unassigned: Long,
     /** Phần của [otherBillsDue] để ra cho khoản đóng theo 6 tháng hoặc năm. */
     val otherSetAside: Long = 0,
+    /** Thưởng và khoản thu khác, không đem chia. */
+    val otherIncome: Long = 0,
+    /** Tiền trả trước trong tháng còn chờ người khác trả lại; đang nằm trong phần đã chi. */
+    val waiting: Long = 0,
 ) {
     val otherBills get() = otherBillsPaid + otherBillsDue
     val fixedCost get() = lines.filter { it.isFixed }.sumOf(::fixedCostOf) + otherBills
@@ -49,8 +53,11 @@ data class MonthPlan(
     val flexibleSetAside get() = lines.filterNot { it.isFixed }.sumOf { it.setAside }
     val flexibleDue get() = lines.filterNot { it.isFixed }.sumOf { it.due }
 
+    /** Để dành nhiều hơn kế hoạch thì phần vượt được coi là lấy từ thưởng và thu khác, không trừ vào lương. */
+    val fromExtra get() = minOf(otherIncome, lines.filter { it.group.isSavings && !it.isFixed }.sumOf { (-it.remaining).coerceAtLeast(0) })
+
     /** Còn được dùng, sau khi đã giữ chỗ cho mọi khoản cố định và khoản sắp phải đóng. */
-    val left get() = pool - flexibleUsed - flexibleDue
+    val left get() = pool - flexibleUsed - flexibleDue + fromExtra
 
     fun percentOfIncome(amount: Long): Double? = if (income > 0) amount.toDouble() / income else null
 
@@ -109,8 +116,8 @@ data class MonthPlan(
             bills.filter(MonthlyBills::isPeriodic).forEach { bill ->
                 val payments = all.filter { it.billId == bill.id && MonthlyBills.isPayment(it) && !it.needsReview }
                 payments.groupBy { MonthlyBills.dueOf(bill, it) ?: month.toIndex() }.forEach { (due, list) ->
-                    val now = list.filter { it.occurredAt in range }.sumOf { it.amount }
-                    val earlier = list.filter { it.occurredAt < range.start }.sumOf { it.amount }
+                    val now = list.filter { it.occurredAt in range }.sumOf { it.amount - it.reimbursed }
+                    val earlier = list.filter { it.occurredAt < range.start }.sumOf { it.amount - it.reimbursed }
                     val covered = (MonthlyBills.savedBefore(bill, due, month.toIndex()) - earlier).coerceAtLeast(0)
                     val charge = (now - covered).coerceAtLeast(0)
                     val group = groupOf(bill)
@@ -131,9 +138,13 @@ data class MonthPlan(
                 .mapValues { (_, list) -> list.sumOf { MonthlyBills.setAside(it, month.toIndex(), all, zone) } }
             fun dueIn(group: Long?) = (due[group] ?: 0) + (setAside[group] ?: 0)
 
+            val planIncome = PlanIncome(all)
+            val (salary, extra) = txs.partition(planIncome::counts)
             val draft = MonthPlan(
                 month = month,
-                income = txs.sumOf(ReportBuilder::incomeOf),
+                income = salary.sumOf(ReportBuilder::incomeOf),
+                otherIncome = extra.sumOf(ReportBuilder::incomeOf),
+                waiting = txs.filterNot { it.needsReview }.sumOf(Splits::remaining),
                 lines = groups.sortedWith(compareBy({ it.position }, { it.id }))
                     .map { PlanLine(it, it.fixedAmount ?: 0, used[it.id] ?: 0, dueIn(it.id), setAside[it.id] ?: 0) },
                 otherBillsPaid = billsPaid,

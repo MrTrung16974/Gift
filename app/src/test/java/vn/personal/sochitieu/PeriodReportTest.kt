@@ -128,6 +128,8 @@ class PeriodReportTest {
             assertTrue(it, !Savings.isSavingsAccountSide(Direction.OUT, it))
         }
         assertTrue(Savings.isSavingsAccountSide(Direction.OUT, "Tat toan tien gui so 123456789"))
+        assertTrue(Savings.isSavingsAccountSide(Direction.IN, "NOP THEM VAO TIEN GUI SO TICH LUY AC-123 CUA A"))
+        assertTrue(!Savings.isSavingsAccountSide(Direction.OUT, "NOP THEM VAO TIEN GUI SO TICH LUY AC-123 CUA A"))
         assertTrue(!Savings.isSavingsAccountSide(Direction.IN, "Tat toan tien gui so 123456789"))
         assertTrue("trả lãi không phải mở sổ", !Savings.isSavingsAccountSide(Direction.IN, "Tra lai tien gui so 123456789"))
         assertEquals(TxType.INCOME, Savings.typeOf(Direction.IN, "Tra lai tien gui so 123456789"))

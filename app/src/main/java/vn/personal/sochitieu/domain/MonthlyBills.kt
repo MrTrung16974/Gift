@@ -91,7 +91,7 @@ object MonthlyBills {
 
     /** Khoản có từ khóa khớp dài nhất, cùng quy tắc với danh mục. */
     fun match(content: String, bills: List<MonthlyBillEntity>): MonthlyBillEntity? {
-        val folded = content.foldVietnamese()
+        val folded = content.foldForKeywords()
         return bills.flatMap { b -> keywords(b).map { b to it } }
             .sortedByDescending { it.second.length }
             .firstOrNull { containsWord(folded, it.second) }?.first

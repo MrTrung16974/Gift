@@ -95,6 +95,8 @@ import vn.personal.sochitieu.domain.formatVnd
 import vn.personal.sochitieu.domain.monthOf
 import vn.personal.sochitieu.domain.monthText
 import vn.personal.sochitieu.domain.toIndex
+import vn.personal.sochitieu.domain.Refunds
+import vn.personal.sochitieu.domain.Splits
 import vn.personal.sochitieu.domain.toLocalDate
 import vn.personal.sochitieu.service.BankNotificationListener
 import java.time.Instant
@@ -110,6 +112,7 @@ private enum class Filter(val label: String) {
     INCOME("Thu"),
     TRANSFER("Nội bộ"),
     SAVING("Tiết kiệm"),
+    WAITING("Chờ trả"),
     REVIEW("Xem lại"),
 }
 
@@ -154,6 +157,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}) {
     }
 
     val totalReviewCount = remember(txs) { txs.count { it.needsReview } }
+    val waiting = remember(txs) { txs.sumOf(Splits::remaining) }
     val attentionBills = remember(bills, txs, today) { MonthlyBills.needingAttention(bills, txs, today) }
 
     val todayExpense = remember(txs, today) {
@@ -177,7 +181,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}) {
             start until end
         }
         txs.filter { tx ->
-            val inPeriod = monthRange == null || filter == Filter.REVIEW || tx.occurredAt in monthRange
+            val inPeriod = monthRange == null || filter == Filter.REVIEW || filter == Filter.WAITING || tx.occurredAt in monthRange
             if (!inPeriod) return@filter false
             val matchesFilter = when (filter) {
                 Filter.ALL -> tx.type != TxType.TRANSFER || tx.direction == Direction.OUT
@@ -185,6 +189,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}) {
                 Filter.EXPENSE -> tx.type == TxType.EXPENSE
                 Filter.TRANSFER -> tx.type == TxType.TRANSFER && tx.direction == Direction.OUT
                 Filter.SAVING -> tx.type == TxType.SAVING
+                Filter.WAITING -> Splits.remaining(tx) > 0
                 Filter.REVIEW -> tx.needsReview
             }
             if (!matchesFilter) return@filter false
@@ -348,7 +353,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ConnectionWarning()
                     RedactionHelp()
-                    if (totalReviewCount > 0 || attentionBills.isNotEmpty()) {
+                    if (totalReviewCount > 0 || attentionBills.isNotEmpty() || waiting > 0) {
                         Row(
                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -359,6 +364,14 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}) {
                                     color = palette.warning,
                                     background = palette.warningContainer,
                                     onClick = { filter = Filter.REVIEW },
+                                )
+                            }
+                            if (waiting > 0) {
+                                StatusPill(
+                                    text = "👥 Chờ trả lại ${displayVnd(waiting, LocalHideAmounts.current)}",
+                                    color = MaterialTheme.colorScheme.primary,
+                                    background = MaterialTheme.colorScheme.primaryContainer,
+                                    onClick = { filter = Filter.WAITING },
                                 )
                             }
                             if (attentionBills.isNotEmpty()) {
@@ -748,6 +761,11 @@ private fun TransactionRow(
                 tx.transferState == TransferState.PENDING -> "Đang chờ khớp chuyển nội bộ…"
                 tx.transferState == TransferState.AUTO -> if (tx.accountVerified) "Tự ghép · khớp số tài khoản" else "Tự ghép · chỉ khớp số tiền và giờ"
                 suggested -> "Có thể là chuyển nội bộ · chạm để gộp"
+                Splits.remaining(tx) > 0 -> "Chờ trả lại ${displayVnd(Splits.remaining(tx), LocalHideAmounts.current)}" +
+                    if (tx.reimbursed > 0) " · đã nhận ${displayVnd(tx.reimbursed, LocalHideAmounts.current)}" else ""
+                tx.type == TxType.EXPENSE && tx.people == 0 && tx.reimbursed >= tx.amount -> "Đã hoàn lại hết, không tính vào chi"
+                tx.reimbursed > 0 -> "Đã được trả lại ${displayVnd(tx.reimbursed, LocalHideAmounts.current)}"
+                Splits.isRepayment(tx) -> if (Refunds.isRefund(tx.content)) "Tiền hoàn lại, không tính vào thu nhập" else "Người khác trả lại, không tính vào thu nhập"
                 else -> null
             }
             if (status != null) {
@@ -859,7 +877,7 @@ private fun TransactionDetailSheet(
                 ) {
                     StatusPill(
                         text = when (tx.type) {
-                            TxType.INCOME -> "Khoản thu · ${tx.bank.label}"
+                            TxType.INCOME -> "${if (Splits.isRepayment(tx)) tx.typeLabel() else "Khoản thu"} · ${tx.bank.label}"
                             TxType.EXPENSE -> "Khoản chi · ${tx.bank.label}"
                             TxType.TRANSFER -> "Chuyển nội bộ"
                             TxType.SAVING -> "${tx.typeLabel()} · ${tx.bank.label}"
@@ -915,6 +933,9 @@ private fun TransactionDetailSheet(
                     Icon(AppIcons.Trash, "Xóa", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                 }
             }
+
+            if (tx.type == TxType.EXPENSE) SplitCard(tx, all)
+            if (tx.type == TxType.INCOME) IncomeCard(tx, all)
 
             // Chuyển khoản nội bộ
             GlassCard {

@@ -11,6 +11,7 @@ import vn.personal.sochitieu.data.AppDatabase
 import vn.personal.sochitieu.data.BalanceCheckEntity
 import vn.personal.sochitieu.data.CategoryEntity
 import vn.personal.sochitieu.data.CategoryRuleEntity
+import vn.personal.sochitieu.data.GoalEntity
 import vn.personal.sochitieu.data.MonthlyBillEntity
 import vn.personal.sochitieu.data.OwnAccountEntity
 import vn.personal.sochitieu.data.RawNotificationEntity
@@ -25,12 +26,16 @@ import vn.personal.sochitieu.domain.CategoryLearner
 import vn.personal.sochitieu.domain.CategorySource
 import vn.personal.sochitieu.domain.Deduplicator
 import vn.personal.sochitieu.domain.Direction
+import vn.personal.sochitieu.domain.Goals
 import vn.personal.sochitieu.domain.MonthlyBills
 import vn.personal.sochitieu.domain.Payee
+import vn.personal.sochitieu.domain.Refunds
 import vn.personal.sochitieu.domain.Savings
+import vn.personal.sochitieu.domain.Splits
 import vn.personal.sochitieu.domain.TransferMatcher
 import vn.personal.sochitieu.domain.TransferState
 import vn.personal.sochitieu.domain.MonthPlan
+import vn.personal.sochitieu.domain.foldForKeywords
 import vn.personal.sochitieu.domain.foldVietnamese
 import vn.personal.sochitieu.data.PlanGroupEntity
 import vn.personal.sochitieu.domain.TxType
@@ -59,10 +64,52 @@ class Ledger(
     private val mutex = Mutex()
 
     private suspend fun <T> change(block: suspend () -> T): T {
-        val result = mutex.withLock { db.withTransaction { block() } }
+        val result = mutex.withLock { db.withTransaction { block().also { repairSplits() } } }
         alerts.evaluate()
         asker.refresh()
         return result
+    }
+
+    private suspend fun repairSplits() = Splits.repair(dao.splitTransactions()).forEach { dao.update(it) }
+
+    /** @param people gồm cả mình; dưới 2 là thôi chia. Tiền đã gắn vẫn giữ. */
+    suspend fun setSplit(id: Long, people: Int) = change {
+        val tx = dao.transaction(id)?.takeIf { it.type == TxType.EXPENSE } ?: return@change
+        val count = if (people < 2) 0 else people
+        dao.update(tx.copy(people = count, owed = Splits.owed(tx.amount, count), needsReview = false))
+    }
+
+    /** Sửa tay tổng số chờ nhận (mỗi người một khác), hoặc thôi chờ phần còn lại. */
+    suspend fun setOwed(id: Long, owed: Long) = change {
+        dao.transaction(id)?.takeIf { it.type == TxType.EXPENSE }?.let { dao.update(it.copy(owed = owed)) }
+        Unit
+    }
+
+    /** Khoản tiền vào này là người khác trả lại cho [expenseId]; null là gỡ ra. */
+    suspend fun setRepays(incomeId: Long, expenseId: Long?) = change {
+        val tx = dao.transaction(incomeId)?.takeIf { it.type == TxType.INCOME } ?: return@change
+        if (expenseId != null && dao.transaction(expenseId)?.type != TxType.EXPENSE) return@change
+        // Gỡ một khoản hoàn tiền nghĩa là thu nhập thật: ghi lại để không tự gắn nữa.
+        val inPlan = if (expenseId == null && Refunds.isRefund(tx.content)) false else tx.inPlan
+        dao.update(tx.copy(repaysId = expenseId, inPlan = inPlan, needsReview = false))
+    }
+
+    suspend fun receiveCash(expenseId: Long, amount: Long, now: Long = System.currentTimeMillis()) = change {
+        val expense = dao.transaction(expenseId)?.takeIf { it.type == TxType.EXPENSE } ?: return@change
+        val content = "Trả tiền mặt: ${expense.content}".trim().trimEnd(':')
+        dao.insert(
+            TransactionEntity(
+                bank = Bank.OTHER, direction = Direction.IN, type = TxType.INCOME, amount = amount, occurredAt = now, postedAt = now,
+                content = content, fingerprint = Deduplicator.fingerprint(Bank.OTHER, Direction.IN, amount, content), repaysId = expenseId,
+            ),
+        )
+        Unit
+    }
+
+    /** Có đem khoản thu này chia theo kế hoạch tháng không; các khoản cùng nội dung sau này theo lựa chọn đó. */
+    suspend fun setInPlan(id: Long, inPlan: Boolean) = change {
+        dao.transaction(id)?.let { dao.update(it.copy(inPlan = inPlan)) }
+        Unit
     }
 
     suspend fun seedCategories() = mutex.withLock {
@@ -97,6 +144,8 @@ class Ledger(
 
     /** Lưu một khoản của kế hoạch cùng các danh mục và khoản định kỳ thuộc về nó. */
     suspend fun savePlanGroup(group: PlanGroupEntity, categoryIds: Set<Long>, billIds: Set<Long>) = change {
+        val before = dao.categories().filter { it.planGroupId == group.id }.map { it.id }.toSet() to dao.bills().filter { it.planGroupId == group.id }.map { it.id }.toSet()
+        if (before != categoryIds to billIds) settleGoals()
         val id = if (group.id == 0L) {
             dao.insert(group.copy(position = (dao.planGroups().maxOfOrNull { it.position } ?: -1) + 1))
         } else {
@@ -109,7 +158,34 @@ class Ledger(
         dao.setBillPlanGroup(billIds.toList(), id)
     }
 
+    /**
+     * Chốt số đã tích được của mọi mục tiêu. Gọi trước khi đổi cách nối khoản, danh mục,
+     * nếu không tiền cũ sẽ chạy theo cách nối mới.
+     */
+    private suspend fun settleGoals(now: Long = System.currentTimeMillis()) {
+        val goals = dao.goals().ifEmpty { return }
+        val sums = Goals(dao.transactions(), dao.planGroups(), dao.categories(), dao.bills(), ZoneId.systemDefault())
+        goals.forEach { dao.update(it.copy(saved = sums.saved(it), since = now)) }
+    }
+
+    /** @param saved số hiện có người dùng vừa nhập; null thì giữ số app đang tính. */
+    suspend fun saveGoal(goal: GoalEntity, saved: Long?, groupIds: Set<Long>, now: Long = System.currentTimeMillis()) = change {
+        val linked = dao.planGroups().filter { goal.id != 0L && it.goalId == goal.id }.map { it.id }.toSet()
+        if (linked != groupIds) settleGoals(now)
+        val old = dao.goals().find { it.id == goal.id }
+        val next = goal.copy(saved = saved ?: old?.saved ?: 0, since = if (saved != null || old == null) now else old.since)
+        val id = if (old == null) dao.insert(next.copy(id = 0)) else goal.id.also { dao.update(next) }
+        dao.clearGoalOnPlanGroups(id)
+        dao.setPlanGroupGoal(groupIds.toList(), id)
+    }
+
+    suspend fun deleteGoal(id: Long) = change {
+        dao.clearGoalOnPlanGroups(id)
+        dao.deleteGoal(id)
+    }
+
     suspend fun deletePlanGroup(id: Long) = change {
+        settleGoals()
         dao.clearPlanGroupOnCategories(id)
         dao.clearPlanGroupOnBills(id)
         dao.deletePlanGroup(id)
@@ -180,6 +256,7 @@ class Ledger(
 
     private suspend fun askCategory(tx: TransactionEntity) {
         if (tx.type == TxType.EXPENSE && tx.categoryId == null) asker.ask(tx.id, guess(tx).suggestions)
+        if (tx.type == TxType.INCOME) asker.askRepayment(tx.id)
     }
 
     suspend fun addManual(bank: Bank, direction: Direction, amount: Long, occurredAt: Long, content: String, categoryId: Long?) = change {
@@ -332,7 +409,24 @@ class Ledger(
     }
 
     /** @param text toàn bộ chữ trên thông báo hoặc biên lai, để đối chiếu số tài khoản. */
-    private suspend fun insertAndMatch(tx: TransactionEntity, text: String = tx.content): TransactionEntity {
+    private suspend fun insertAndMatch(tx: TransactionEntity, text: String = tx.content): TransactionEntity =
+        linkRefund(insertAndPair(tx, text))
+
+    private suspend fun linkRefund(tx: TransactionEntity): TransactionEntity {
+        if (!Refunds.isLoose(tx)) return tx
+        val expense = Refunds.match(tx, dao.transactions()) ?: return tx
+        dao.update(expense.copy(needsReview = false), tx.copy(repaysId = expense.id))
+        repairSplits() // Để khoản hoàn kế tiếp thấy đúng phần chưa hoàn.
+        return dao.transaction(tx.id)!!
+    }
+
+    /** Gắn các khoản hoàn tiền đã ghi từ trước; khoản người dùng đã gỡ ra thì để nguyên. */
+    suspend fun matchRefunds() {
+        val loose = dao.transactions().filter(Refunds::isLoose).ifEmpty { return }
+        change { loose.mapNotNull { dao.transaction(it.id) }.forEach { linkRefund(it) } }
+    }
+
+    private suspend fun insertAndPair(tx: TransactionEntity, text: String): TransactionEntity {
         val named = if (tx.direction == Direction.OUT) tx.copy(payee = Payee.merge(tx.payee, payeeIn(text))) else tx
         val billed = withBill(categorized(named), dao.bills())
         val saved = billed.copy(id = dao.insert(billed))
@@ -442,6 +536,8 @@ class Ledger(
                 direction = direction,
                 type = nextType,
                 amount = amount,
+                // Chia đều thì tính lại theo số tiền mới; số chờ nhận sửa tay được giữ.
+                owed = if (current.owed == Splits.owed(current.amount, current.people)) Splits.owed(amount, current.people) else current.owed,
                 occurredAt = occurredAt,
                 content = cleanContent,
                 categoryId = if (nextType == TxType.EXPENSE) categoryId else null,
@@ -468,6 +564,7 @@ class Ledger(
     }
 
     suspend fun deleteCategory(categoryId: Long) = change {
+        settleGoals()
         dao.budgets().filter { it.categoryId == categoryId }.forEach { b ->
             alerts.cancel(b)
             dao.deleteAlertState(b.id)
@@ -550,7 +647,7 @@ class Ledger(
     suspend fun reclassifyOnce() {
         if (settings.reclassifiedVersion >= RECLASSIFY_VERSION) return
         change {
-            dao.transactions().filter { it.type != TxType.TRANSFER }.forEach { tx ->
+            if (settings.reclassifiedVersion < 3) dao.transactions().filter { it.type != TxType.TRANSFER }.forEach { tx ->
                 val type = if (Savings.matches(tx.direction, tx.content)) TxType.SAVING else tx.type
                 val next = tx.copy(type = type, needsReview = tx.needsReview && type == TxType.EXPENSE)
                 if (next != tx) dao.update(next)
@@ -568,6 +665,16 @@ class Ledger(
                 if (payment != null) free.remove(payment)
                 else dao.insert(paymentSide(side.bank, side.direction, side.amount, side.occurredAt, side.postedAt, side.content))
                 removeTransaction(side.id)
+            }
+            // "GD THE TREN INTERNET" từng bị hiểu là tiền mạng.
+            val bills = dao.bills()
+            dao.transactions().filter { it.type == TxType.EXPENSE && it.content.foldForKeywords() != it.content.foldVietnamese() }.forEach { tx ->
+                val wrongBill = tx.billId != null && !tx.billManual && MonthlyBills.match(tx.content, bills)?.id != tx.billId
+                val free = if (wrongBill) tx.copy(billId = null, billMonth = null) else tx
+                val next = if (free.categorySource == CategorySource.KEYWORD && free.billId == null) {
+                    categorized(free.copy(categoryId = null, categorySource = CategorySource.NONE))
+                } else free
+                if (next != tx) dao.update(next)
             }
         }
         settings.reclassifiedVersion = RECLASSIFY_VERSION
@@ -653,5 +760,5 @@ class Ledger(
         }
     }
 
-    private companion object { const val RECLASSIFY_VERSION = 3 }
+    private companion object { const val RECLASSIFY_VERSION = 4 }
 }

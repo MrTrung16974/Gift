@@ -16,7 +16,7 @@ object Savings {
     private val OPENED = Regex("""\bMO (?:SO|TIEN GUI|TK|TAI KHOAN)\b""")
     private val PRINCIPAL = Regex("""\b(?:GOC|TAT TOAN|RUT)\b""")
 
-    private val OPENING = Regex("""\bMO (?:SO|TIEN GUI|TK|TAI KHOAN)\b|(?<!TIEN )\bGUI (?:THEM |TIEN )?(?:TIET|TICH|GOP|VAO)\b""")
+    private val OPENING = Regex("""\bMO (?:SO|TIEN GUI|TK|TAI KHOAN)\b|(?<!TIEN )\bGUI (?:THEM |TIEN )?(?:TIET|TICH|GOP|VAO)\b|\b(?:NOP|NAP) (?:THEM |TIEN )*VAO\b""")
     private val CLOSING = Regex("""\b(?:TAT TOAN|RUT)\b""")
 
     /**
@@ -53,7 +53,7 @@ object Savings {
 
 /** Tên loại giao dịch để hiển thị và xuất file. */
 fun TransactionEntity.typeLabel(): String = when (type) {
-    TxType.INCOME -> "Thu"
+    TxType.INCOME -> if (!Splits.isRepayment(this)) "Thu" else if (Refunds.isRefund(content)) "Hoàn tiền" else "Được trả lại"
     TxType.EXPENSE -> "Chi"
     TxType.TRANSFER -> "Chuyển nội bộ"
     TxType.SAVING -> if (direction == Direction.OUT) "Gửi tiết kiệm" else "Rút tiết kiệm"

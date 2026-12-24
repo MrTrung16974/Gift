@@ -95,9 +95,11 @@ data class BankFlow(
     val transferOut: Long,
     val savingsIn: Long,
     val savingsOut: Long,
+    /** Người khác trả lại khoản mình đã trả trước. */
+    val repaid: Long = 0,
 ) {
     /** Tiền trong tài khoản tăng hay giảm bao nhiêu trong kỳ. */
-    val net get() = income - expense + transferIn - transferOut - savingsIn + savingsOut
+    val net get() = income - expense + transferIn - transferOut - savingsIn + savingsOut + repaid
 }
 
 data class PeriodReport(
@@ -166,11 +168,13 @@ data class PeriodReport(
             BankFlow(
                 bank = bank,
                 income = own.sumOf(ReportBuilder::incomeOf),
-                expense = own.sumOf(BudgetCalculator::spentOf),
+                // Tiền thật sự ra khỏi tài khoản này; phần được trả lại có thể về ngân hàng khác.
+                expense = own.sumOf { if (it.type == TxType.EXPENSE) it.amount else BudgetCalculator.spentOf(it) },
                 transferIn = sum(TxType.TRANSFER, Direction.IN),
                 transferOut = sum(TxType.TRANSFER, Direction.OUT),
                 savingsIn = sum(TxType.SAVING, Direction.OUT),
                 savingsOut = sum(TxType.SAVING, Direction.IN),
+                repaid = own.filter(Splits::isRepayment).sumOf { it.amount },
             )
         }
 

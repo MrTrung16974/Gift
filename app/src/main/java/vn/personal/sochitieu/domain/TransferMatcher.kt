@@ -31,8 +31,10 @@ object TransferMatcher {
             a.direction != b.direction &&
             a.amount == b.amount &&
             a.linkedTransactionId == null && b.linkedTransactionId == null &&
+            a.repaysId == null && b.repaysId == null && a.people == 0 && b.people == 0 &&
             timeGap(a, b) <= WINDOW_MS &&
-            pairOf(a.id, b.id) !in rejected
+            pairOf(a.id, b.id) !in rejected &&
+            !Refunds.isRefund((if (a.direction == Direction.IN) a else b).content)
 
     /**
      * Giờ trong nội dung thường chỉ chính xác đến phút, còn thông báo có thể đến trễ. Chỉ so giờ

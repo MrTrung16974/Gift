@@ -40,7 +40,7 @@ object BudgetCalculator {
     /** Số tiền được tính là chi của một giao dịch: EXPENSE tính cả, TRANSFER chỉ tính phí. */
     fun spentOf(tx: TransactionEntity): Long = when {
         tx.needsReview -> 0
-        tx.type == TxType.EXPENSE -> tx.amount
+        tx.type == TxType.EXPENSE -> (tx.amount - tx.reimbursed).coerceAtLeast(0)
         tx.type == TxType.TRANSFER -> tx.feeAmount
         else -> 0
     }

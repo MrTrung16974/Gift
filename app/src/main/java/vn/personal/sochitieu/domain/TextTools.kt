@@ -52,6 +52,12 @@ fun formatDigitsGrouped(digits: String): String {
 fun displayVnd(amount: Long, hidden: Boolean, signedPrefix: String = ""): String =
     if (hidden) "•••••• đ" else "$signedPrefix${formatVnd(amount)}"
 
+/** Câu của ngân hàng, không phải tiền mạng: "GD THE TREN INTERNET". */
+private val ONLINE = Regex("""\b(?:TREN|QUA) INTERNET\b|\bINTERNET BANKING\b""")
+
+/** Nội dung đã bỏ dấu, dùng để dò từ khóa. */
+fun String.foldForKeywords() = foldVietnamese().replace(ONLINE, " ")
+
 /** Khớp nguyên từ, để "BE" không khớp trong "BEN THANH". Cả hai tham số đã foldVietnamese. */
 fun containsWord(haystack: String, needle: String): Boolean {
     if (needle.isEmpty()) return false
