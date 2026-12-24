@@ -216,7 +216,7 @@ private fun MainScreen() {
     ) { padding ->
         val m = Modifier.padding(padding)
         when (tab) {
-            0 -> HistoryScreen(m, onOpenBills = { tab = 2 })
+            0 -> HistoryScreen(m, onOpenBills = { tab = 2 }, onOpenReport = { tab = 3 })
             1 -> BudgetScreen(m)
             2 -> BillsScreen(m)
             3 -> ReportScreen(m)

@@ -97,6 +97,19 @@ class MonthPlanTest {
         assertEquals(30_000_000L - 10_500_000 - 1_000_000 - 500_000 - 4_000_000 - 3_000 - 260_000, p.left)
     }
 
+    @Test fun dailyAllowanceKeepsPlannedSavingsAside() {
+        val before = plan(listOf(income(29_400_000)))
+        val builds = listOf("Tiết kiệm", "Quỹ ngắn hạn", "Đầu tư")
+        assertEquals(builds.sumOf { before.line(it).planned }, before.toSave)
+        // 23/12 đến 31/12 là 9 ngày, tính cả hôm nay.
+        assertEquals((before.left - before.toSave) / 9 / 1_000 * 1_000, before.perDay(today))
+        assertEquals(before.left - before.toSave, before.perDay(LocalDate.of(2026, 12, 31)))
+
+        val saved = plan(listOf(income(29_400_000), tx(1, amount = before.line("Tiết kiệm").planned, type = TxType.SAVING)))
+        assertEquals("để dành đúng kế hoạch không làm giảm tiền tiêu mỗi ngày", before.perDay(today), saved.perDay(today))
+        assertEquals(0L, plan(listOf(income(4_000_000))).perDay(today))
+    }
+
     @Test fun payingABillMovesItFromDueToUsed() {
         val bills = listOf(bill(1, 500_000, null), bill(2, 11_000_000, "Nhà"))
         val before = plan(listOf(income(30_000_000)), bills)

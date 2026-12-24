@@ -23,7 +23,7 @@ data class PlanLine(
     val remaining get() = planned - used - due
 
     /** Để dành, đầu tư, quỹ: dùng hết phần được chia là đạt kế hoạch, không phải sắp hết tiền. */
-    private val buildsUp get() = group.isSavings || group.goalId != null ||
+    val buildsUp get() = group.isSavings || group.goalId != null ||
         group.name.foldVietnamese().let { name -> listOf("DAU TU", "TIET KIEM", "QUY").any { containsWord(name, it) } }
 
     /** Mức cảnh báo của khoản chi được chia tiền; tiền đang giữ cho khoản định kỳ cũng coi như đã dùng. */
@@ -65,6 +65,13 @@ data class MonthPlan(
 
     /** Còn được dùng, sau khi đã giữ chỗ cho mọi khoản cố định và khoản sắp phải đóng. */
     val left get() = pool - flexibleUsed - flexibleDue + fromExtra
+
+    /** Phần của [left] theo kế hoạch là để dành, đầu tư, quỹ nhưng chưa chuyển đi. */
+    val toSave get() = lines.filter { it.buildsUp && !it.isFixed }.sumOf { it.remaining.coerceAtLeast(0) }
+
+    /** Tiêu được mỗi ngày từ [today] đến hết tháng mà vẫn để dành đủ; 0 khi không còn. */
+    fun perDay(today: LocalDate): Long =
+        (left - toSave).coerceAtLeast(0) / (month.lengthOfMonth() - today.dayOfMonth + 1) / ROUND * ROUND
 
     fun percentOfIncome(amount: Long): Double? = if (income > 0) amount.toDouble() / income else null
 

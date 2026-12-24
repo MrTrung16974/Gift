@@ -84,6 +84,7 @@ import vn.personal.sochitieu.domain.BudgetCalculator
 import vn.personal.sochitieu.domain.CategorySource
 import vn.personal.sochitieu.domain.Deduplicator
 import vn.personal.sochitieu.domain.Direction
+import vn.personal.sochitieu.domain.MonthPlan
 import vn.personal.sochitieu.domain.MonthlyBills
 import vn.personal.sochitieu.domain.ReportBuilder
 import vn.personal.sochitieu.domain.displayVnd
@@ -120,7 +121,7 @@ private enum class Filter(val label: String) {
 }
 
 @Composable
-fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}) {
+fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport: () -> Unit = {}) {
     val c = rememberContainer()
     val scope = rememberCoroutineScope()
     val palette = LocalPalette.current
@@ -132,6 +133,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}) {
     val txs by observeAllTransactions()
     val categories by observe { it.observeCategories() }
     val bills by observe { it.observeBills() }
+    val groups by observe { it.observePlanGroups() }
     val rejected by observe { it.observeRejected() }
 
     var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
@@ -167,6 +169,11 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}) {
 
     val viewedMonth = monthOf(selectedMonth)
     val monthlyOverview = remember(txs, viewedMonth) { ReportBuilder.monthlyOverview(viewedMonth, txs, zone) }
+    // Cùng một số với trang Báo cáo; chỉ tháng này mới còn tiền để tiêu.
+    val plan = remember(txs, groups, categories, bills, today, selectedMonth, allMonths) {
+        if (allMonths || selectedMonth != currentMonthIndex || groups.isEmpty()) null
+        else MonthPlan.build(YearMonth.from(today), txs, groups, categories, bills, today, zone)
+    }
     val allIncome = remember(txs) { txs.sumOf(ReportBuilder::incomeOf) }
     val allExpense = remember(txs) { txs.sumOf(BudgetCalculator::spentOf) }
     val allSetAside = remember(txs) { Savings.setAside(txs) }
@@ -321,6 +328,8 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}) {
                                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.82f))
                             }
                         }
+
+                        if (plan != null) LeftThisMonth(plan, today, onOpenReport)
 
                         HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
 
@@ -624,6 +633,52 @@ private fun MonthSwitcherStrip(
                 Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                 style = MaterialTheme.typography.labelSmall,
                 color = if (allMonths) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** Số tiền còn tiêu được trong tháng này; chạm để xem cách tính ở trang Báo cáo. */
+@Composable
+private fun LeftThisMonth(plan: MonthPlan, today: LocalDate, onOpen: () -> Unit) {
+    val hidden = LocalHideAmounts.current
+    val noSalary = plan.income == 0L
+    val short = !noSalary && plan.left < 0
+    val perDay = plan.perDay(today)
+    val daily = if (perDay > 0) "khoảng ${displayVnd(perDay, hidden)} mỗi ngày đến hết tháng" else null
+    val detail = when {
+        noSalary -> "Tháng này chưa có tiền lương nên chưa tính được."
+        short -> "Đã tính cả khoản cố định và định kỳ sắp phải đóng."
+        plan.toSave > 0 && plan.left <= plan.toSave -> "Theo kế hoạch, phần này là để dành, đầu tư."
+        plan.toSave > 0 -> "Gồm ${displayVnd(plan.toSave, hidden)} định để dành, đầu tư." + daily?.let { " Trừ ra còn $it." }.orEmpty()
+        else -> daily?.replaceFirstChar(Char::uppercase)?.plus(".")
+    }
+    Surface(onClick = onOpen, shape = RoundedCornerShape(16.dp), color = Color.White.copy(alpha = 0.13f)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    if (short) "Đang thiếu trong tháng" else "Còn được tiêu trong tháng",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.85f),
+                )
+                if (!noSalary) {
+                    AmountText(
+                        amount = kotlin.math.abs(plan.left),
+                        prefix = if (short) "−" else "",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = if (short) Color(0xFFFCA5A5) else Color(0xFF6EE7B7),
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                if (detail != null) Text(detail, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
+            }
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight, "Xem cách tính",
+                tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(20.dp),
             )
         }
     }
