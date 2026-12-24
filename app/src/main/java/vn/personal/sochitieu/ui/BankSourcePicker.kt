@@ -4,10 +4,14 @@ import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -94,10 +98,33 @@ fun BankSourcePicker() {
         }
 
         val zalo by c.settings.zaloBanks.collectAsStateWithLifecycle()
-        SectionTitle("Biến động số dư qua Zalo", Modifier.padding(top = 12.dp))
-        Hint("Chỉ đọc tin do chính ngân hàng gửi. Tin nhắn khác trên Zalo bị bỏ qua và không được lưu. Zalo cần bật thông báo có hiện nội dung tin nhắn.")
-        mainBanks.forEach { bank ->
-            SettingRow(title = "${bank.label} qua Zalo") { Switch(bank in zalo, { c.settings.setZaloBank(bank, it) }) }
+        Spacer(Modifier.height(14.dp))
+        HorizontalDivider(color = palette.subtleDivider)
+        Spacer(Modifier.height(14.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconSquircle(AppIcons.Bell, palette.transfer, size = 38.dp, iconSize = 18.dp)
+            Column(Modifier.weight(1f)) {
+                Text("Biến động số dư qua Zalo", style = MaterialTheme.typography.titleMedium)
+                Hint("Chỉ đọc tin từ chính ngân hàng, bỏ qua mọi tin nhắn khác.")
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Hint("Zalo cần bật thông báo có hiện nội dung tin nhắn.", Modifier.padding(bottom = 6.dp))
+        mainBanks.forEachIndexed { idx, bank ->
+            val enabled = bank in zalo
+            SettingRow(
+                title = "${bank.label} qua Zalo",
+                detail = if (enabled) "Đang lắng nghe tin biến động từ ${bank.label}" else "Đang tắt",
+                icon = AppIcons.Bank,
+                iconTint = if (enabled) palette.income else MaterialTheme.colorScheme.onSurfaceVariant,
+            ) {
+                Switch(enabled, { c.settings.setZaloBank(bank, it) })
+            }
+            if (idx < mainBanks.lastIndex) HorizontalDivider(color = palette.subtleDivider)
         }
     }
 

@@ -3,9 +3,15 @@ package vn.personal.sochitieu.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -42,6 +48,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -87,6 +94,7 @@ import vn.personal.sochitieu.domain.Bucket
 import vn.personal.sochitieu.domain.MonthPlan
 import vn.personal.sochitieu.domain.BudgetCalculator
 import vn.personal.sochitieu.domain.Csv
+import vn.personal.sochitieu.domain.Direction
 import vn.personal.sochitieu.domain.Goals
 import vn.personal.sochitieu.domain.MonthlyBills
 import vn.personal.sochitieu.domain.PeriodKind
@@ -241,10 +249,12 @@ fun ReportScreen(modifier: Modifier) {
                 ) {
                     Text(
                         option.label,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
                         color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -326,38 +336,89 @@ fun ReportScreen(modifier: Modifier) {
         // Từng ngân hàng
         if (report.banks.isNotEmpty()) {
             GlassCard {
-                Text(if (bank == null) "Theo ngân hàng" else "Tiền ra vào ${bank?.label}", style = MaterialTheme.typography.titleMedium)
-                if (bank == null) Hint("Chạm vào một ngân hàng để xem riêng.")
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconSquircle(AppIcons.Bank, MaterialTheme.colorScheme.primary, size = 38.dp, iconSize = 18.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(if (bank == null) "Theo ngân hàng" else "Tiền ra vào ${bank?.label}", style = MaterialTheme.typography.titleMedium)
+                        if (bank == null) Hint("Chạm vào một ngân hàng để xem riêng")
+                    }
+                }
                 report.banks.forEachIndexed { i, flow ->
                     if (i > 0) HorizontalDivider(color = palette.subtleDivider)
-                    BankFlowRow(flow, hidden, Modifier.clickable(enabled = bank == null, onClickLabel = "Xem riêng") { bank = flow.bank })
+                    BankFlowRow(
+                        flow = flow,
+                        tappable = bank == null,
+                        modifier = Modifier.clickable(enabled = bank == null, onClickLabel = "Xem riêng") { bank = flow.bank },
+                    )
                 }
             }
         }
 
         // Tiết kiệm: tiền của mình, đứng riêng khỏi thu chi
         if (report.savings.isNotEmpty()) {
+            val savingColor = palette.categoryColors[6]
             GlassCard {
-                Text("Tiết kiệm", style = MaterialTheme.typography.titleMedium)
-                Hint("Không tính vào thu, chi và hạn mức; tiền gửi được trừ khỏi chênh lệch.")
-                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconSquircle(AppIcons.Savings, savingColor, size = 38.dp, iconSize = 18.dp)
                     Column(Modifier.weight(1f)) {
-                        Hint("Đã gửi")
-                        AmountText(report.savingsIn, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Hint("Đã rút")
-                        AmountText(report.savingsOut, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Tiết kiệm", style = MaterialTheme.typography.titleMedium)
+                        Hint("Không tính vào thu, chi và hạn mức; tiền gửi được trừ khỏi chênh lệch.")
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                        color = palette.incomeContainer.copy(alpha = if (palette.isDark) 0.45f else 0.72f),
+                        border = BorderStroke(1.dp, palette.income.copy(alpha = 0.22f)),
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Đã gửi", style = MaterialTheme.typography.labelMedium, color = palette.income)
+                            AmountText(report.savingsIn, style = MaterialTheme.typography.titleMedium, color = palette.income, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                        color = palette.transferContainer.copy(alpha = if (palette.isDark) 0.45f else 0.72f),
+                        border = BorderStroke(1.dp, palette.transfer.copy(alpha = 0.22f)),
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Đã rút", style = MaterialTheme.typography.labelMedium, color = palette.transfer)
+                            AmountText(report.savingsOut, style = MaterialTheme.typography.titleMedium, color = palette.transfer, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
                 report.savings.take(PAGE).forEach { tx ->
+                    val isDeposit = tx.direction == Direction.OUT
                     HorizontalDivider(color = palette.subtleDivider)
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconSquircle(
+                            icon = if (isDeposit) AppIcons.Savings else AppIcons.ArrowDownLeft,
+                            tint = if (isDeposit) savingColor else palette.transfer,
+                            size = 34.dp,
+                            iconSize = 16.dp,
+                        )
                         Column(Modifier.weight(1f)) {
                             Text(tx.typeLabel(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             Text("${dateTimeText(tx.occurredAt)} · ${tx.bank.label}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        AmountText(tx.amount, style = MaterialTheme.typography.titleSmall)
+                        AmountText(
+                            tx.amount,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (isDeposit) savingColor else palette.transfer,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
                 if (report.savings.size > PAGE) Hint("Và ${report.savings.size - PAGE} khoản khác, có đủ trong file Excel.")
@@ -477,7 +538,11 @@ fun ReportScreen(modifier: Modifier) {
                     ) { Text("CSV") }
                 }
                 if (report.txs.isEmpty()) Hint("Kỳ này chưa có giao dịch để xuất.")
-                TextButton({ AppLock.awaitingResult = true; exportAll.launch("so-chi-tieu-$today.csv") }) { Text("Xuất toàn bộ sổ (CSV)") }
+                OutlinedButton(
+                    onClick = { AppLock.awaitingResult = true; exportAll.launch("so-chi-tieu-$today.csv") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                ) { Text("Xuất toàn bộ sổ (CSV)") }
             }
         }
     }
@@ -493,27 +558,75 @@ private fun changeFromBefore(report: PeriodReport, today: LocalDate, hidden: Boo
 }
 
 @Composable
-private fun BankFlowRow(flow: BankFlow, hidden: Boolean, modifier: Modifier) {
+private fun BankFlowRow(flow: BankFlow, tappable: Boolean, modifier: Modifier) {
     val palette = LocalPalette.current
-    Column(modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(flow.bank.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-            Text(
-                "${if (flow.net > 0) "+" else ""}${displayVnd(flow.net, hidden)}",
-                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+    val netColor = when {
+        flow.net > 0 -> palette.income
+        flow.net < 0 -> palette.expense
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val items = listOf(
+        Triple("Thu", flow.income, "+"),
+        Triple("Chi", flow.expense, "−"),
+        Triple("Nhận nội bộ", flow.transferIn, "+"),
+        Triple("Chuyển đi", flow.transferOut, "−"),
+        Triple("Gửi tiết kiệm", flow.savingsIn, "−"),
+        Triple("Rút tiết kiệm", flow.savingsOut, "+"),
+        Triple("Được trả lại", flow.repaid, "+"),
+    ).filter { it.second > 0 }
+
+    Column(modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconSquircle(
+                icon = if (flow.bank == Bank.OTHER) AppIcons.Wallet else AppIcons.Bank,
+                tint = MaterialTheme.colorScheme.primary,
+                size = 34.dp,
+                iconSize = 16.dp,
             )
-        }
-        listOf(
-            Triple("Thu", flow.income, "+"), Triple("Chi", flow.expense, "−"),
-            Triple("Nhận nội bộ", flow.transferIn, "+"), Triple("Chuyển nội bộ đi", flow.transferOut, "−"),
-            Triple("Gửi tiết kiệm", flow.savingsIn, "−"), Triple("Rút tiết kiệm", flow.savingsOut, "+"), Triple("Được trả lại", flow.repaid, "+"),
-        ).filter { it.second > 0 }.forEach { (label, amount, sign) ->
-            Row(Modifier.fillMaxWidth()) {
-                Hint(label, Modifier.weight(1f))
-                AmountText(
-                    amount, prefix = sign, style = MaterialTheme.typography.bodyMedium,
-                    color = when (label) { "Thu" -> palette.income; "Chi" -> palette.expense; else -> MaterialTheme.colorScheme.onSurfaceVariant },
+            Text(flow.bank.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+            AmountText(
+                amount = flow.net,
+                prefix = if (flow.net > 0) "+" else "",
+                style = MaterialTheme.typography.titleSmall,
+                color = netColor,
+                fontWeight = FontWeight.Bold,
+            )
+            if (tappable) {
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(18.dp),
                 )
+            }
+        }
+        if (items.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    items.forEach { (label, amount, sign) ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Hint(label, Modifier.weight(1f))
+                            AmountText(
+                                amount,
+                                prefix = sign,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = when (label) {
+                                    "Thu", "Được trả lại" -> palette.income
+                                    "Chi" -> palette.expense
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -675,7 +788,13 @@ private fun SpendSection(report: PeriodReport, categories: List<CategoryEntity>,
                                 Box(Modifier.fillMaxWidth(barFraction).fillMaxHeight().clip(RoundedCornerShape(999.dp)).background(visual.color))
                             }
                         }
-                        if (open) SpendDetails(item, categories, onCategory)
+                        AnimatedVisibility(
+                            visible = open,
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically(),
+                        ) {
+                            SpendDetails(item, categories, onCategory)
+                        }
                     }
                 }
             }
@@ -705,8 +824,12 @@ private fun SpendDetails(item: SpendItem, categories: List<CategoryEntity>, onCa
                     Text("${dateTimeText(tx.occurredAt)} · ${tx.bank.label}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (item.isUncategorized && categories.isNotEmpty()) {
                         var choosing by remember(tx.id) { mutableStateOf(false) }
-                        Box {
-                            TextButton({ choosing = true }, contentPadding = PaddingValues(0.dp)) { Text("Chọn mục") }
+                        Box(Modifier.padding(top = 4.dp)) {
+                            StatusPill(
+                                text = "+ Chọn mục",
+                                color = MaterialTheme.colorScheme.primary,
+                                onClick = { choosing = true },
+                            )
                             DropdownMenu(choosing, { choosing = false }) {
                                 categories.forEach { cat ->
                                     DropdownMenuItem({ Text(cat.name) }, { choosing = false; onCategory(tx.id, cat.id) })

@@ -1,13 +1,20 @@
 package vn.personal.sochitieu.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -15,17 +22,28 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -37,9 +55,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import vn.personal.sochitieu.data.CategoryEntity
@@ -52,43 +73,132 @@ import vn.personal.sochitieu.domain.displayVnd
 /** Dòng đầu trang báo cáo tháng: thu vào, trừ cố định, trừ đã dùng, còn lại bao nhiêu. */
 @Composable
 fun PlanHero(plan: MonthPlan, needsReview: Int) = HeroBannerCard {
+    val palette = LocalPalette.current
     val faded = Color.White.copy(alpha = 0.85f)
     val hidden = LocalHideAmounts.current
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(if (plan.left >= 0) "Còn được dùng trong tháng" else if (plan.income == 0L) "Cần có trong tháng" else "Đang thiếu trong tháng", style = MaterialTheme.typography.bodyMedium, color = faded)
-        AmountText(kotlin.math.abs(plan.left), style = MaterialTheme.typography.displaySmall, color = Color.White, fontWeight = FontWeight.Bold)
-        if (plan.income == 0L) Text("Tháng này chưa có tiền lương.", style = MaterialTheme.typography.bodySmall, color = Color(0xFFFDE68A))
-        HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
-        HeroRow(
-            "Tiền lương", plan.income, "+", Color(0xFF6EE7B7),
-            if (plan.otherIncome > 0) "Chưa kể ${displayVnd(plan.otherIncome, hidden)} thưởng, thu khác" else null,
+    val deficit = plan.left < 0 && plan.income > 0
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                when {
+                    plan.left >= 0 -> "Còn được dùng trong tháng"
+                    plan.income == 0L -> "Cần có trong tháng"
+                    else -> "Đang thiếu trong tháng"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = faded,
+                modifier = Modifier.weight(1f),
+            )
+            when {
+                deficit -> StatusPill("Thiếu lương", Color.White, background = palette.alarmFill)
+                plan.income > 0 -> {
+                    val leftPct = (plan.left * 100 / plan.income).toInt().coerceIn(0, 100)
+                    StatusPill("Còn $leftPct%", Color.White, background = Color.White.copy(alpha = 0.18f))
+                }
+            }
+        }
+
+        AmountText(
+            amount = kotlin.math.abs(plan.left),
+            prefix = if (deficit) "−" else "",
+            style = MaterialTheme.typography.displaySmall,
+            color = if (deficit) Color(0xFFFCA5A5) else Color.White,
+            fontWeight = FontWeight.Bold,
         )
-        HeroRow("Phải đóng", plan.fixedCost, "−", Color.White, "Đã đóng ${displayVnd(plan.fixedPaid, hidden)}")
-        HeroRow(
-            "Đã chi và để dành", plan.flexibleUsed - plan.fromExtra, "−", Color.White,
-            listOfNotNull(
-                if (plan.fromExtra > 0) "Chưa kể ${displayVnd(plan.fromExtra, hidden)} để dành từ thưởng, thu khác" else null,
-                if (plan.waiting > 0) "Đang chờ người khác trả lại ${displayVnd(plan.waiting, hidden)}" else null,
-            ).joinToString("\n").ifEmpty { null },
-        )
-        if (plan.flexibleDue > 0) HeroRow(
-            "Định kỳ sắp phải đóng", plan.flexibleDue, "−", Color.White,
-            if (plan.flexibleSetAside > 0) "Gồm ${displayVnd(plan.flexibleSetAside, hidden)} để ra cho kỳ 6 tháng, 1 năm" else null,
-        )
+
+        if (plan.income == 0L) {
+            Surface(shape = RoundedCornerShape(12.dp), color = Color.White.copy(alpha = 0.15f)) {
+                Text(
+                    "Tháng này chưa có tiền lương. Khi có lương, kế hoạch sẽ tự chia.",
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFFDE68A),
+                )
+            }
+        }
+
+        // Bảng tóm tắt kính mờ bên trong Hero
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color.White.copy(alpha = 0.11f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HeroRow(
+                    label = "Tiền lương",
+                    amount = plan.income,
+                    sign = "+",
+                    color = Color(0xFF6EE7B7),
+                    detail = if (plan.otherIncome > 0) "Chưa kể ${displayVnd(plan.otherIncome, hidden)} thưởng, thu khác" else null,
+                )
+                HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                HeroRow(
+                    label = "Phải đóng",
+                    amount = plan.fixedCost,
+                    sign = "−",
+                    color = Color.White,
+                    detail = "Đã đóng ${displayVnd(plan.fixedPaid, hidden)}",
+                )
+                HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                HeroRow(
+                    label = "Đã chi và để dành",
+                    amount = plan.flexibleUsed - plan.fromExtra,
+                    sign = "−",
+                    color = Color.White,
+                    detail = listOfNotNull(
+                        if (plan.fromExtra > 0) "Chưa kể ${displayVnd(plan.fromExtra, hidden)} để dành từ thưởng, thu khác" else null,
+                        if (plan.waiting > 0) "Đang chờ người khác trả lại ${displayVnd(plan.waiting, hidden)}" else null,
+                    ).joinToString("\n").ifEmpty { null },
+                )
+                if (plan.flexibleDue > 0) {
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                    HeroRow(
+                        label = "Định kỳ sắp phải đóng",
+                        amount = plan.flexibleDue,
+                        sign = "−",
+                        color = Color.White,
+                        detail = if (plan.flexibleSetAside > 0) "Gồm ${displayVnd(plan.flexibleSetAside, hidden)} để ra cho kỳ 6 tháng, 1 năm" else null,
+                    )
+                }
+            }
+        }
+
         if (needsReview > 0) {
-            Text("Có $needsReview giao dịch chưa xác nhận, chưa tính vào đây.", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFDE68A))
+            Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFFD97706).copy(alpha = 0.38f)) {
+                Text(
+                    "Có $needsReview giao dịch chưa xác nhận, chưa tính vào đây.",
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFFEF3C7),
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun HeroRow(label: String, amount: Long, sign: String, color: Color, detail: String? = null) =
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.85f))
-            if (detail != null) Text(detail, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.7f))
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.88f))
+            if (detail != null) Text(detail, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.72f))
         }
-        AmountText(amount, prefix = if (amount > 0) sign else "", style = MaterialTheme.typography.titleMedium, color = color, fontWeight = FontWeight.Bold)
+        AmountText(
+            amount = amount,
+            prefix = if (amount > 0) sign else "",
+            style = MaterialTheme.typography.titleSmall,
+            color = color,
+            fontWeight = FontWeight.Bold,
+        )
     }
 
 /** Mỗi khoản một con số chính: khoản cố định là số phải đóng, khoản còn lại là số còn được tiêu. */
@@ -98,112 +208,319 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onEdit: () -> Unit) = Gl
     val hidden = LocalHideAmounts.current
     fun money(amount: Long) = displayVnd(amount, hidden)
     val (fixed, flexible) = plan.lines.partition { it.isFixed }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("Chia lương tháng này", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-        TextButton(onEdit) { Text("Sửa") }
-    }
-    if (plan.income + plan.otherIncome > 0) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(if (plan.income > 0) "Đem chia ${money(plan.income)} tiền lương" else "Chưa thấy tiền lương tháng này", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                if (plan.otherIncome > 0) Hint("Để riêng ${money(plan.otherIncome)} thưởng và thu khác")
-            }
-            TextButton(onPickIncome) { Text("Chọn") }
+
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconSquircle(AppIcons.PieChart, MaterialTheme.colorScheme.primary, size = 40.dp, iconSize = 19.dp)
+        Column(Modifier.weight(1f)) {
+            Text("Chia lương tháng này", style = MaterialTheme.typography.titleMedium)
+            Hint("Trừ khoản cố định trước, phần còn lại chia theo tỷ lệ")
         }
-        HorizontalDivider(Modifier.padding(vertical = 8.dp), color = palette.subtleDivider)
+        FilledTonalButton(
+            onClick = onEdit,
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Icon(AppIcons.EditPen, null, Modifier.size(14.dp))
+            Spacer(Modifier.width(5.dp))
+            Text("Sửa", style = MaterialTheme.typography.labelLarge)
+        }
     }
+
+    if (plan.income + plan.otherIncome > 0) {
+        Spacer(Modifier.height(12.dp))
+        Surface(
+            onClick = onPickIncome,
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, palette.cardBorder),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconSquircle(
+                    icon = AppIcons.ArrowDownLeft,
+                    tint = if (plan.income > 0) palette.income else palette.warning,
+                    size = 34.dp,
+                    iconSize = 16.dp,
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        if (plan.income > 0) "Đem chia ${money(plan.income)} tiền lương" else "Chưa thấy tiền lương tháng này",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (plan.otherIncome > 0) {
+                        Hint("Để riêng ${money(plan.otherIncome)} thưởng và thu khác")
+                    } else {
+                        Hint("Chạm để chọn khoản thu đem chia")
+                    }
+                }
+                StatusPill("Chọn", MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+
     if (fixed.isNotEmpty() || plan.otherBills > 0) {
-        SectionTitle("1. Phải đóng", "Giữ riêng ${money(plan.fixedCost)}, không tiêu vào")
-        fixed.forEach { line ->
+        Spacer(Modifier.height(14.dp))
+        PlanStepHeader(
+            step = 1,
+            title = "Phải đóng",
+            detail = "Giữ riêng ${money(plan.fixedCost)}, không tiêu vào",
+            badge = money(plan.fixedCost),
+        )
+        Spacer(Modifier.height(4.dp))
+        fixed.forEachIndexed { idx, line ->
+            if (idx > 0) HorizontalDivider(color = palette.subtleDivider)
             val cost = maxOf(line.planned, line.used + line.due)
+            val visual = categoryVisual(line.group.name, palette, isBill = true)
             PlanRow(
-                line.group.name, money(cost), line.used, cost,
-                "Đã đóng ${money(line.used)}" + if (cost > line.planned) ", vượt ${money(cost - line.planned)} so với dự định" else "",
+                name = line.group.name,
+                icon = visual.icon,
+                accent = visual.color,
+                value = money(cost),
+                done = line.used,
+                total = cost,
+                detail = "Đã đóng ${money(line.used)}" + if (cost > line.planned) ", vượt ${money(cost - line.planned)} so với dự định" else "",
                 warn = cost > line.planned,
             )
         }
-        if (plan.otherBills > 0) PlanRow(
-            "Khoản định kỳ khác", money(plan.otherBills), plan.otherBillsPaid, plan.otherBills, "Đã đóng ${money(plan.otherBillsPaid)}",
-            note = if (plan.otherSetAside > 0) "Có ${money(plan.otherSetAside)} để dành cho kỳ 6 tháng, 1 năm" else null,
-        )
-        HorizontalDivider(Modifier.padding(vertical = 8.dp), color = palette.subtleDivider)
+        if (plan.otherBills > 0) {
+            if (fixed.isNotEmpty()) HorizontalDivider(color = palette.subtleDivider)
+            PlanRow(
+                name = "Khoản định kỳ khác",
+                icon = AppIcons.CalendarCheck,
+                accent = palette.categoryColors[5],
+                value = money(plan.otherBills),
+                done = plan.otherBillsPaid,
+                total = plan.otherBills,
+                detail = "Đã đóng ${money(plan.otherBillsPaid)}",
+                note = if (plan.otherSetAside > 0) "Có ${money(plan.otherSetAside)} để dành cho kỳ 6 tháng, 1 năm" else null,
+            )
+        }
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = palette.subtleDivider)
+    } else {
+        Spacer(Modifier.height(14.dp))
     }
+
     // Chưa có tiền để chia thì chỉ hiện khoản đã phát sinh, tránh một loạt dòng 0 đ.
     val canSplit = plan.pool > 0
-    SectionTitle(
-        "2. Chi tiêu và để dành",
-        when {
-            canSplit -> "Có ${money(plan.pool)} sau khi trừ phần phải đóng"
+    PlanStepHeader(
+        step = 2,
+        title = "Chi tiêu và để dành",
+        detail = if (canSplit) "Có ${money(plan.pool)} sau khi trừ phần phải đóng" else null,
+        badge = if (canSplit) money(plan.pool) else null,
+    )
+
+    if (!canSplit) {
+        Spacer(Modifier.height(8.dp))
+        val msg = when {
             plan.income == 0L -> if (plan.otherIncome > 0) "Chưa có tiền lương nên chưa chia. Bấm Chọn ở trên nếu khoản thu nào là lương."
-                else "Chưa có tiền lương nên chưa chia. Có lương, app sẽ tự chia."
+            else "Chưa có tiền lương nên chưa chia. Có lương, app sẽ tự chia."
             plan.pool == 0L -> "Tiền lương vừa đủ phần phải đóng nên không còn để chia."
             else -> "Tiền lương còn thiếu ${money(-plan.pool)} mới đủ phần phải đóng nên chưa chia."
-        },
-    )
-    flexible.filter { it.planned > 0 || it.used > 0 || it.due > 0 }.forEach { line ->
+        }
+        NoticeBanner(
+            icon = if (plan.pool < 0) AppIcons.AlertTriangle else AppIcons.PieChart,
+            tint = if (plan.pool < 0) palette.warning else MaterialTheme.colorScheme.primary,
+            container = if (plan.pool < 0) palette.warningContainer else MaterialTheme.colorScheme.primaryContainer,
+            title = if (plan.pool < 0) "Chưa đủ để chia thêm" else "Chưa chia các khoản linh hoạt",
+            detail = msg,
+        )
+    }
+
+    Spacer(Modifier.height(4.dp))
+    val activeFlexible = flexible.filter { it.planned > 0 || it.used > 0 || it.due > 0 }
+    activeFlexible.forEachIndexed { idx, line ->
         val savings = line.group.isSavings
         val spent = "${if (savings) "Đã để dành" else "Đã dùng"} ${money(line.used)}"
         val over = line.planned > 0 && line.remaining < 0 && !savings
+        val alarm = when {
+            line.level == BudgetCalculator.NONE -> null
+            line.remaining < 0 -> "ĐÃ VƯỢT"
+            line.remaining == 0L -> "ĐÃ HẾT"
+            else -> "SẮP HẾT"
+        }
+        val prevHadAlarm = idx > 0 && activeFlexible[idx - 1].level != BudgetCalculator.NONE
+        if (idx > 0 && alarm == null && !prevHadAlarm) HorizontalDivider(color = palette.subtleDivider)
+        val visual = if (savings) CategoryVisual(AppIcons.Savings, palette.income)
+        else categoryVisual(line.group.name, palette)
+        val savingsDone = savings && line.planned > 0 && line.remaining <= 0
+
         PlanRow(
-            line.group.name,
-            when {
+            name = line.group.name,
+            icon = visual.icon,
+            accent = visual.color,
+            value = when {
                 line.planned == 0L -> money(line.used + line.due)
                 over -> "vượt ${money(-line.remaining)}"
-                savings && line.remaining <= 0 -> "Đã đủ"
+                savingsDone -> "✓ Đã đủ"
                 savings -> "cần thêm ${money(line.remaining)}"
                 else -> "còn ${money(line.remaining)}"
             },
-            line.used + line.due, line.planned,
-            if (line.planned > 0) "$spent trên ${money(line.planned)}" else "$spent, khoản này không được chia tiền",
+            done = line.used + line.due,
+            total = line.planned,
+            detail = if (line.planned > 0) "$spent / ${money(line.planned)}" else "$spent, khoản này không được chia tiền",
             note = listOfNotNull(
                 if (line.due > 0) "Đang giữ ${money(line.due)} cho khoản định kỳ" else null,
                 if (savings && plan.fromExtra > 0) "Trong đó ${money(plan.fromExtra)} lấy từ thưởng, thu khác" else null,
             ).joinToString("\n").ifEmpty { null },
             warn = over || line.level != BudgetCalculator.NONE,
-            alarm = when {
-                line.level == BudgetCalculator.NONE -> null
-                line.remaining < 0 -> "ĐÃ VƯỢT"
-                line.remaining == 0L -> "ĐÃ HẾT"
-                else -> "SẮP HẾT"
-            },
+            positive = savingsDone,
+            alarm = alarm,
         )
     }
-    if (plan.unassigned > 0) PlanRow(
-        "Chưa xếp vào khoản nào", money(plan.unassigned), 0, 0, "Chọn mục cho giao dịch ở phần bên dưới để vào đúng khoản", warn = true,
-    )
+    if (plan.unassigned > 0) {
+        if (activeFlexible.isNotEmpty()) HorizontalDivider(color = palette.subtleDivider)
+        PlanRow(
+            name = "Chưa xếp vào khoản nào",
+            icon = AppIcons.AlertTriangle,
+            accent = palette.warning,
+            value = money(plan.unassigned),
+            done = 0,
+            total = 0,
+            detail = "Chọn mục cho giao dịch ở phần bên dưới để vào đúng khoản",
+            warn = true,
+        )
+    }
 }
 
 @Composable
-private fun SectionTitle(title: String, detail: String) = Column(Modifier.padding(top = 4.dp, bottom = 2.dp)) {
-    Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-    Hint(detail)
+private fun PlanStepHeader(step: Int, title: String, detail: String?, badge: String? = null) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(24.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                step.toString(),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+            if (detail != null) Hint(detail)
+        }
+        if (badge != null) {
+            StatusPill(badge, MaterialTheme.colorScheme.primary)
+        }
+    }
 }
 
 /** [total] bằng 0 thì không vẽ thanh. */
 @Composable
-private fun PlanRow(name: String, value: String, done: Long, total: Long, detail: String, note: String? = null, warn: Boolean = false, alarm: String? = null) {
+private fun PlanRow(
+    name: String,
+    icon: ImageVector,
+    accent: Color,
+    value: String,
+    done: Long,
+    total: Long,
+    detail: String,
+    note: String? = null,
+    warn: Boolean = false,
+    positive: Boolean = false,
+    alarm: String? = null,
+) {
     val palette = LocalPalette.current
     val red = if (alarm != null) palette.alarm else palette.critical
-    val frame = if (alarm == null) Modifier.padding(vertical = 8.dp)
-    else Modifier.padding(vertical = 4.dp).clip(RoundedCornerShape(14.dp)).background(palette.criticalContainer).border(1.5.dp, red, RoundedCornerShape(14.dp)).padding(12.dp)
-    Column(Modifier.fillMaxWidth().then(frame), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-            if (alarm != null) StatusPill(alarm, Color.White, background = palette.alarmFill)
+    val barColor = when {
+        warn -> red
+        positive -> palette.income
+        else -> accent
+    }
+    val targetFraction = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
+    val animatedFraction by animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = tween(650, easing = FastOutSlowInEasing),
+        label = "plan_bar_$name",
+    )
+
+    val frame = if (alarm == null) Modifier.padding(vertical = 9.dp)
+    else Modifier
+        .padding(vertical = 5.dp)
+        .clip(RoundedCornerShape(16.dp))
+        .background(palette.criticalContainer.copy(alpha = if (palette.isDark) 0.65f else 0.85f))
+        .border(1.5.dp, red, RoundedCornerShape(16.dp))
+        .padding(12.dp)
+
+    Column(Modifier.fillMaxWidth().then(frame), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            IconSquircle(
+                icon = icon,
+                tint = if (warn) red else accent,
+                size = 34.dp,
+                iconSize = 16.dp,
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (alarm != null) {
+                        StatusPill(alarm, Color.White, background = palette.alarmFill)
+                    }
+                }
+                Text(
+                    detail,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = if (warn) red.copy(alpha = 0.9f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Text(
-                value, style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Bold,
-                color = if (warn) red else Color.Unspecified,
+                value,
+                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                color = when {
+                    warn -> red
+                    positive -> palette.income
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
             )
         }
-        if (total > 0) Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)).background(palette.track)) {
-            val fraction = (done.toFloat() / total).coerceIn(0f, 1f)
-            if (fraction > 0f) Box(
-                Modifier.fillMaxWidth(fraction.coerceAtLeast(0.02f)).fillMaxHeight().clip(RoundedCornerShape(999.dp))
-                    .background(if (warn) red else MaterialTheme.colorScheme.primary),
-            )
+
+        if (total > 0) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(palette.track),
+            ) {
+                if (animatedFraction > 0f) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(animatedFraction.coerceAtLeast(0.025f))
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Brush.horizontalGradient(listOf(barColor.copy(alpha = 0.78f), barColor))),
+                    )
+                }
+            }
         }
-        listOfNotNull(detail, note).forEach {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+        if (note != null) {
+            Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -213,54 +530,111 @@ private fun PlanRow(name: String, value: String, done: Long, total: Long, detail
 @Composable
 fun PlanEditorSheet(groups: List<PlanGroupEntity>, categories: List<CategoryEntity>, bills: List<MonthlyBillEntity>, onClose: () -> Unit) {
     val c = rememberContainer()
+    val palette = LocalPalette.current
     var editing by remember { mutableStateOf<PlanGroupEntity?>(null) }
+
     ModalBottomSheet(
         onDismissRequest = onClose,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.background,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
-        Column(
-            Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            val current = editing
-            if (current != null) {
-                PlanGroupForm(
-                    current, groups, categories, bills,
-                    onBack = { editing = null },
-                    onDelete = { c.scope.launch { c.ledger.deletePlanGroup(current.id) }; editing = null },
-                ) { group, categoryIds, billIds ->
-                    c.scope.launch { c.ledger.savePlanGroup(group, categoryIds, billIds) }
-                    editing = null
-                }
-            } else {
-                val total = groups.filter { it.fixedAmount == null }.sumOf { it.percent }
-                Text("Cách chia tiền", style = MaterialTheme.typography.headlineSmall)
-                Hint("Khoản cố định được trừ trước. Các tỷ lệ còn lại (tổng $total%) tự quy về 100% của phần còn lại, nên thu nhiều hay ít vẫn chia vừa hết.")
-                GlassCard {
-                    groups.forEachIndexed { i, g ->
-                        val members = categories.filter { it.planGroupId == g.id }.map { it.name } + bills.filter { it.planGroupId == g.id }.map { it.name }
-                        Row(
-                            Modifier.fillMaxWidth().clickable(onClickLabel = "Sửa") { editing = g }.padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(g.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                                Hint(
-                                    (listOfNotNull("Tiền gửi tiết kiệm".takeIf { g.isSavings }) + members.distinct()).joinToString(", ").ifEmpty { "Chưa có mục nào" },
-                                    maxLines = 2,
+        AnimatedContent(targetState = editing, label = "plan_editor_step") { current ->
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (current != null) {
+                    PlanGroupForm(
+                        current, groups, categories, bills,
+                        onBack = { editing = null },
+                        onDelete = { c.scope.launch { c.ledger.deletePlanGroup(current.id) }; editing = null },
+                    ) { group, categoryIds, billIds ->
+                        c.scope.launch { c.ledger.savePlanGroup(group, categoryIds, billIds) }
+                        editing = null
+                    }
+                } else {
+                    val total = groups.filter { it.fixedAmount == null }.sumOf { it.percent }
+                    val fixedCount = groups.count { it.fixedAmount != null }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconSquircle(AppIcons.PieChart, MaterialTheme.colorScheme.primary, size = 42.dp, iconSize = 20.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text("Cách chia lương", style = MaterialTheme.typography.headlineSmall)
+                            Hint("Chạm vào từng khoản để chỉnh sửa")
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (fixedCount > 0) StatusPill("$fixedCount khoản cố định", MaterialTheme.colorScheme.primary)
+                        StatusPill("Tổng tỷ lệ: $total% → quy 100%", palette.income, background = palette.incomeContainer)
+                    }
+
+                    Hint("Khoản cố định được trừ trước. Các tỷ lệ còn lại tự quy về 100% của phần còn lại, nên lương nhiều hay ít vẫn chia vừa hết.")
+
+                    GlassCard(contentPadding = 12.dp) {
+                        groups.forEachIndexed { i, g ->
+                            val members = categories.filter { it.planGroupId == g.id }.map { it.name } + bills.filter { it.planGroupId == g.id }.map { it.name }
+                            val visual = if (g.isSavings) CategoryVisual(AppIcons.Savings, palette.income)
+                            else categoryVisual(g.name, palette, isBill = g.fixedAmount != null)
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(onClickLabel = "Sửa") { editing = g }
+                                    .padding(vertical = 10.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                IconSquircle(visual.icon, visual.color, size = 36.dp, iconSize = 17.dp)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(g.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                                    Hint(
+                                        (listOfNotNull("Tiền gửi tiết kiệm".takeIf { g.isSavings }) + members.distinct()).joinToString(", ").ifEmpty { "Chưa có mục nào" },
+                                        maxLines = 2,
+                                    )
+                                }
+                                if (g.fixedAmount != null) {
+                                    AmountText(
+                                        g.fixedAmount,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        respectPrivacy = false,
+                                    )
+                                } else {
+                                    StatusPill(
+                                        "${g.percent}%",
+                                        if (g.percent > 0) visual.color else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        background = if (g.percent > 0) visual.color.copy(alpha = if (palette.isDark) 0.2f else 0.13f)
+                                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    )
+                                }
+                                Icon(
+                                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
-                            if (g.fixedAmount != null) AmountText(g.fixedAmount, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            else Text("${g.percent}%", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            if (i < groups.lastIndex) HorizontalDivider(color = palette.subtleDivider)
                         }
-                        if (i < groups.lastIndex) HorizontalDivider(color = LocalPalette.current.subtleDivider)
+                    }
+
+                    OutlinedButton(
+                        onClick = { editing = PlanGroupEntity(name = "") },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Thêm khoản mới")
                     }
                 }
-                TextButton({ editing = PlanGroupEntity(name = "") }) { Text("Thêm khoản") }
+                Spacer(Modifier.height(16.dp))
             }
-            Spacer(Modifier.height(16.dp))
         }
     }
 }
@@ -291,48 +665,133 @@ private fun PlanGroupForm(
         )
     }
 
-    Text(if (isNew) "Thêm khoản" else "Sửa khoản", style = MaterialTheme.typography.headlineSmall)
-    OutlinedTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth(), label = { Text("Tên khoản") }, singleLine = true, shape = RoundedCornerShape(16.dp))
-    Choices(listOf(false, true), fixed, { if (it) "Số tiền cố định" else "Theo tỷ lệ" }) { fixed = it }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        IconButton(onBack, Modifier.size(36.dp)) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Quay lại")
+        }
+        Text(if (isNew) "Thêm khoản mới" else "Sửa khoản", style = MaterialTheme.typography.headlineSmall)
+    }
+
+    OutlinedTextField(
+        value = name,
+        onValueChange = { name = it.take(40) },
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text("Tên khoản") },
+        placeholder = { Text("Ví dụ: Nhà, Thực phẩm, Quỹ dự phòng…") },
+        singleLine = true,
+        shape = RoundedCornerShape(16.dp),
+        colors = appTextFieldColors(),
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Kiểu phân bổ", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Choices(listOf(false, true), fixed, { if (it) "Số tiền cố định" else "Theo tỷ lệ (%)" }) { fixed = it }
+    }
+
     if (fixed) {
-        MoneyInputField("Số tiền mỗi tháng", amount, { amount = it }, presets = listOf("1 tr" to 1_000_000L, "5 tr" to 5_000_000L, "10 tr" to 10_000_000L))
-    } else {
-        OutlinedTextField(
-            percent, { percent = digitsOnly(it).take(3) }, Modifier.fillMaxWidth(), label = { Text("Tỷ lệ") }, suffix = { Text("%") }, singleLine = true,
-            shape = RoundedCornerShape(16.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        MoneyInputField(
+            label = "Số tiền mỗi tháng",
+            digits = amount,
+            onDigitsChange = { amount = it },
+            presets = listOf("1 tr" to 1_000_000L, "3 tr" to 3_000_000L, "5 tr" to 5_000_000L, "10 tr" to 10_000_000L),
         )
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = percent,
+                onValueChange = { percent = digitsOnly(it).take(3) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Tỷ lệ chia") },
+                suffix = { Text("%", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary) },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                colors = appTextFieldColors(),
+            )
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(5, 10, 15, 20, 25, 30).forEach { pct ->
+                    val active = percent == pct.toString()
+                    Surface(
+                        onClick = { percent = pct.toString() },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Text(
+                            "$pct%",
+                            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+        }
     }
+
     if (categories.isNotEmpty()) {
-        Text("Mục chi thuộc khoản này", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            categories.forEach { cat ->
-                val on = cat.id in categoryIds
-                FilterChip(on, { categoryIds = if (on) categoryIds - cat.id else categoryIds + cat.id }, { Text(cat.name + if (on) "" else elsewhere(cat.planGroupId)) })
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Mục chi thuộc khoản này", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                categories.forEach { cat ->
+                    val on = cat.id in categoryIds
+                    StyledFilterChip(
+                        selected = on,
+                        label = cat.name + if (on) "" else elsewhere(cat.planGroupId),
+                        onClick = { categoryIds = if (on) categoryIds - cat.id else categoryIds + cat.id },
+                    )
+                }
             }
         }
     }
+
     if (bills.isNotEmpty()) {
-        Text("Khoản định kỳ thuộc khoản này", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            bills.forEach { bill ->
-                val on = bill.id in billIds
-                FilterChip(on, { billIds = if (on) billIds - bill.id else billIds + bill.id }, { Text(bill.name + if (on) "" else elsewhere(bill.planGroupId)) })
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Khoản định kỳ thuộc khoản này", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                bills.forEach { bill ->
+                    val on = bill.id in billIds
+                    StyledFilterChip(
+                        selected = on,
+                        label = bill.name + if (on) "" else elsewhere(bill.planGroupId),
+                        onClick = { billIds = if (on) billIds - bill.id else billIds + bill.id },
+                    )
+                }
             }
         }
     }
+
     val money = amount.toLongOrNull() ?: 0
     val share = percent.toIntOrNull() ?: 0
     Button(
-        {
+        onClick = {
             onSave(
                 initial.copy(name = name.trim(), fixedAmount = if (fixed) money else null, percent = if (fixed) initial.percent else share),
                 categoryIds, billIds,
             )
         },
-        Modifier.fillMaxWidth().height(52.dp), enabled = name.isNotBlank() && (if (fixed) money > 0 else share <= 100), shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().height(52.dp),
+        enabled = name.isNotBlank() && (if (fixed) money > 0 else share <= 100),
+        shape = RoundedCornerShape(16.dp),
     ) { Text("Lưu khoản", style = MaterialTheme.typography.titleMedium) }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        TextButton(onBack) { Text("Quay lại") }
-        if (!isNew) TextButton({ confirmDelete = true }) { Text("Xóa khoản", color = MaterialTheme.colorScheme.error) }
+
+    if (!isNew) {
+        TextButton(
+            onClick = { confirmDelete = true },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(AppIcons.Trash, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+            Spacer(Modifier.width(6.dp))
+            Text("Xóa khoản này", color = MaterialTheme.colorScheme.error)
+        }
     }
 }

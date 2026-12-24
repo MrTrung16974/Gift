@@ -561,14 +561,20 @@ private fun OwnAccounts() {
                     a.value,
                     detail = when {
                         !isNumber -> "Họ tên"
-                        a.bank == null -> "Chạm để chọn ngân hàng"
+                        a.bank == null -> "Chạm để gắn ngân hàng"
                         else -> a.bank.label
                     },
-                    icon = AppIcons.Bank,
+                    icon = if (isNumber) AppIcons.Bank else AppIcons.UserCard,
+                    iconTint = if (isNumber && a.bank == null) palette.warning else MaterialTheme.colorScheme.primary,
                     onClick = if (isNumber) ({ choosing = a }) else null,
                 ) {
-                    IconButton({ scope.launch { c.dao.delete(a) } }) {
-                        Icon(AppIcons.Trash, "Xóa", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (isNumber && a.bank == null) {
+                            StatusPill("Chọn NH", palette.warning, background = palette.warningContainer)
+                        }
+                        IconButton({ scope.launch { c.dao.delete(a) } }) {
+                            Icon(AppIcons.Trash, "Xóa", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
                 if (idx < accounts.lastIndex) HorizontalDivider(color = palette.subtleDivider)
@@ -579,15 +585,42 @@ private fun OwnAccounts() {
     choosing?.let { a ->
         AlertDialog(
             onDismissRequest = { choosing = null },
+            shape = RoundedCornerShape(24.dp),
             title = { Text("${a.value} thuộc ngân hàng nào?") },
             text = {
                 Column {
-                    Bank.entries.forEach { b ->
-                        TextButton({ choosing = null; save(a.copy(bank = b)) }) { Text(if (b == Bank.OTHER) "Ngân hàng khác" else b.label) }
+                    Bank.entries.forEachIndexed { idx, b ->
+                        val selected = a.bank == b
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { choosing = null; save(a.copy(bank = b)) }
+                                .padding(horizontal = 6.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconSquircle(
+                                icon = if (b == Bank.OTHER) AppIcons.Wallet else AppIcons.Bank,
+                                tint = if (selected) palette.income else MaterialTheme.colorScheme.primary,
+                                size = 34.dp,
+                                iconSize = 16.dp,
+                            )
+                            Text(
+                                if (b == Bank.OTHER) "Ngân hàng khác" else b.label,
+                                Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                            if (selected) {
+                                Icon(Icons.Default.Check, null, tint = palette.income, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        if (idx < Bank.entries.lastIndex) HorizontalDivider(color = palette.subtleDivider)
                     }
                 }
             },
-            confirmButton = { TextButton({ choosing = null }) { Text("Hủy") } },
+            confirmButton = { TextButton({ choosing = null }) { Text("Đóng") } },
         )
     }
 }

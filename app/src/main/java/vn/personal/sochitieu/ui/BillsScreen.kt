@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -52,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -170,15 +172,24 @@ fun BillsScreen(modifier: Modifier) {
                                 drawArc(Color.White, -90f, 360f * ratio, false, style = stroke)
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("$paidCount/${payable.size}", style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
-                                Text("đã đóng", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.82f))
+                                if (payable.isEmpty()) {
+                                    Icon(AppIcons.Savings, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                    Text("Để dành", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f))
+                                } else {
+                                    Text("$paidCount/${payable.size}", style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
+                                    Text("đã đóng", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.82f))
+                                }
                             }
                         }
 
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Còn phải đóng", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.85f))
+                            Text(
+                                if (payable.isEmpty() && setAsideTotal > 0) "Để dành tháng này" else "Còn phải đóng",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.85f),
+                            )
                             AmountText(
-                                amount = remainTotal,
+                                amount = if (payable.isEmpty() && setAsideTotal > 0) setAsideTotal else remainTotal,
                                 style = MaterialTheme.typography.headlineMedium,
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
@@ -188,7 +199,7 @@ fun BillsScreen(modifier: Modifier) {
                                 color = Color.White.copy(alpha = 0.16f),
                             ) {
                                 Text(
-                                    if (payable.isEmpty()) "Tháng này không có khoản phải đóng"
+                                    if (payable.isEmpty()) "Tháng này chưa đến kỳ đóng"
                                     else if (open.isEmpty()) "✓ Hoàn thành tất cả tháng này"
                                     else "Đã đóng: ${displayVnd(paidTotal, hidden)}",
                                     Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -196,9 +207,9 @@ fun BillsScreen(modifier: Modifier) {
                                     color = Color.White,
                                 )
                             }
-                            if (setAsideTotal > 0) {
+                            if (payable.isNotEmpty() && setAsideTotal > 0) {
                                 Text(
-                                    "Để dành tháng này: ${displayVnd(setAsideTotal, hidden)}",
+                                    "Để dành kỳ dài: ${displayVnd(setAsideTotal, hidden)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color.White.copy(alpha = 0.85f),
                                 )
@@ -359,8 +370,31 @@ private fun BillStatusCard(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(status.bill.name, style = MaterialTheme.typography.titleMedium)
                     StatusPill(statusLabel, accent, background = badgeBg)
-                    if (status.setAside > 0) {
+                    if (status.setAside > 0 && status.bill.expectedAmount > 0) {
+                        val savedFrac by animateFloatAsState(
+                            targetValue = (status.saved.toFloat() / status.bill.expectedAmount).coerceIn(0f, 1f),
+                            animationSpec = tween(600, easing = FastOutSlowInEasing),
+                            label = "bill_saved_${status.bill.id}",
+                        )
                         Hint("Đã để ra ${displayVnd(status.saved, hidden)} / ${displayVnd(status.bill.expectedAmount, hidden)}")
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp)
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(palette.track),
+                        ) {
+                            if (savedFrac > 0f) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth(savedFrac.coerceAtLeast(0.03f))
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.78f), accent))),
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -528,7 +562,31 @@ private fun BillEditorSheet(
                         label = { "Tháng ${monthText(it!!)}" },
                     ) { bill = bill.copy(dueMonth = it) }
                     if (bill.expectedAmount > 0) {
-                        Hint("Mỗi tháng để ra ${formatVnd(MonthlyBills.monthlyShare(bill))}. Bắt đầu giữa kỳ thì tháng đóng phải bù phần còn thiếu.")
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconSquircle(AppIcons.Savings, MaterialTheme.colorScheme.primary, size = 34.dp, iconSize = 16.dp)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        "Mỗi tháng để ra ${formatVnd(MonthlyBills.monthlyShare(bill))}",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        "Bắt đầu giữa kỳ thì tháng đóng sẽ bù phần còn thiếu.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

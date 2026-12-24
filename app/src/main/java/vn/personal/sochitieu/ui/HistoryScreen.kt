@@ -709,10 +709,11 @@ private fun TransactionRow(
     onConfirm: () -> Unit,
 ) {
     val palette = LocalPalette.current
+    val savingColor = palette.categoryColors[6]
     val (icon, tint) = when (tx.type) {
         TxType.INCOME -> AppIcons.ArrowDownLeft to palette.income
         TxType.TRANSFER -> AppIcons.SwapHorizontal to palette.transfer
-        TxType.SAVING -> AppIcons.Bank to palette.transfer
+        TxType.SAVING -> AppIcons.Savings to savingColor
         TxType.EXPENSE -> {
             val visual = categoryVisual(category?.name, palette, category?.isBill == true || bill != null)
             visual.icon to visual.color
@@ -721,7 +722,8 @@ private fun TransactionRow(
     val amountColor = when (tx.type) {
         TxType.INCOME -> palette.income
         TxType.EXPENSE -> palette.expense
-        TxType.TRANSFER, TxType.SAVING -> palette.transfer
+        TxType.TRANSFER -> palette.transfer
+        TxType.SAVING -> savingColor
     }
     val prefix = when (tx.type) {
         TxType.INCOME -> "+"
@@ -787,7 +789,7 @@ private fun TransactionRow(
                 fontWeight = FontWeight.Bold,
             )
             if (tx.feeAmount > 0) {
-                Hint("Phí ${formatVnd(tx.feeAmount)}")
+                Hint("Phí ${displayVnd(tx.feeAmount, LocalHideAmounts.current)}")
             }
             if (tx.needsReview) {
                 StatusPill(
@@ -848,10 +850,12 @@ private fun TransactionDetailSheet(
         )
     }
 
+    val savingColor = palette.categoryColors[6]
     val amountColor = when (tx.type) {
         TxType.INCOME -> palette.income
         TxType.EXPENSE -> palette.expense
-        TxType.TRANSFER, TxType.SAVING -> palette.transfer
+        TxType.TRANSFER -> palette.transfer
+        TxType.SAVING -> savingColor
     }
     val prefix = when (tx.type) {
         TxType.INCOME -> "+"
@@ -944,10 +948,25 @@ private fun TransactionDetailSheet(
 
             // Chuyển khoản nội bộ
             GlassCard {
-                Text("Chuyển khoản nội bộ", style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconSquircle(AppIcons.SwapHorizontal, palette.transfer, size = 38.dp, iconSize = 18.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text("Chuyển khoản nội bộ", style = MaterialTheme.typography.titleSmall)
+                        if (tx.type != TxType.TRANSFER) {
+                            Hint("Gộp với giao dịch ngược chiều để không tính trùng thu chi.")
+                        }
+                    }
+                    if (tx.type == TxType.TRANSFER) {
+                        StatusPill("Đã ghép", palette.transfer, background = palette.transferContainer)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
                 if (tx.type == TxType.TRANSFER) {
-                    Text(routeText(tx, other), fontWeight = FontWeight.SemiBold)
+                    Text(routeText(tx, other), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     if (other != null) Hint("${dateTimeText(other.occurredAt)} · ${other.content}", Modifier.padding(top = 2.dp))
                     if (tx.feeAmount > 0) Hint("Phí ${formatVnd(tx.feeAmount)} được tính vào chi tiêu", Modifier.padding(top = 2.dp))
                     if (other != null) {
@@ -959,18 +978,30 @@ private fun TransactionDetailSheet(
                             Hint("• ${it.bank.label} chưa báo giao dịch này, app suy ra từ bên kia")
                         }
                         if (tx.transferState == TransferState.AUTO && !tx.accountVerified) {
-                            TextButton({ scope.launch { c.ledger.confirmTransfer(tx.id) } }) { Text("Đúng, tôi chuyển cho chính mình") }
+                            Spacer(Modifier.height(8.dp))
+                            FilledTonalButton(
+                                onClick = { scope.launch { c.ledger.confirmTransfer(tx.id) } },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                            ) { Text("✓ Đúng, tôi chuyển cho chính mình") }
                         }
                     }
-                    TextButton({ scope.launch { c.ledger.unlink(tx.id) } }, Modifier.padding(top = 4.dp)) {
-                        Text("Tách ra, đây không phải chuyển nội bộ")
-                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { scope.launch { c.ledger.unlink(tx.id) } },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) { Text("Tách ra, đây không phải chuyển nội bộ") }
                 } else {
-                    Hint("Gộp với giao dịch ngược chiều ở ngân hàng khác để không tính trùng thu chi.")
-                    TextButton({ merging = true }) { Text("Gộp với giao dịch khác") }
+                    OutlinedButton(
+                        onClick = { merging = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) { Text("Gộp với giao dịch khác") }
+                    Spacer(Modifier.height(8.dp))
                     val incoming = tx.direction == Direction.IN
                     Hint(if (incoming) "Hoặc tôi tự chuyển từ:" else "Hoặc tôi tự chuyển sang:")
-                    Choices<Bank?>(Bank.entries.filter { it != tx.bank && it != Bank.OTHER }, null, { it!!.label }, Modifier.padding(top = 4.dp)) {
+                    Choices<Bank?>(Bank.entries.filter { it != tx.bank && it != Bank.OTHER }, null, { it!!.label }, Modifier.padding(top = 6.dp)) {
                         scope.launch { c.ledger.markOwnTransfer(tx.id, it!!) }
                     }
                 }
@@ -980,6 +1011,12 @@ private fun TransactionDetailSheet(
             if (tx.type != TxType.TRANSFER) {
                 GlassCard {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        IconSquircle(
+                            icon = AppIcons.Savings,
+                            tint = if (tx.type == TxType.SAVING) savingColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                            size = 38.dp,
+                            iconSize = 18.dp,
+                        )
                         Column(Modifier.weight(1f)) {
                             Text(if (tx.direction == Direction.OUT) "Gửi tiết kiệm" else "Rút tiết kiệm", style = MaterialTheme.typography.titleSmall)
                             Hint(if (tx.direction == Direction.OUT) "Ghi riêng, không tính vào chi và hạn mức." else "Ghi riêng, không tính vào thu.")
@@ -992,7 +1029,16 @@ private fun TransactionDetailSheet(
             // Danh mục & Khoản định kỳ cho khoản chi
             if (tx.type == TxType.EXPENSE) {
                 GlassCard {
-                    Text("Danh mục chi tiêu", style = MaterialTheme.typography.titleSmall)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val activeCat = categories.find { it.id == tx.categoryId }
+                        val catVis = categoryVisual(activeCat?.name, palette, activeCat?.isBill == true)
+                        IconSquircle(catVis.icon, catVis.color, size = 36.dp, iconSize = 17.dp)
+                        Text("Danh mục chi tiêu", style = MaterialTheme.typography.titleSmall)
+                    }
                     Spacer(Modifier.height(8.dp))
                     Choices<CategoryEntity?>(
                         options = listOf(null) + categories,
@@ -1003,20 +1049,30 @@ private fun TransactionDetailSheet(
                     if (tx.categorySource == CategorySource.KEYWORD && tx.billId == null) Hint("Tự xếp theo từ khóa.", Modifier.padding(top = 4.dp))
                     if (tx.categorySource == CategorySource.LEARNED) Hint("Tự xếp vì giống những lần bạn đã chọn.", Modifier.padding(top = 4.dp))
                     if (tx.categorySource == CategorySource.LEARNED || tx.categorySource == CategorySource.MANUAL) {
-                        TextButton({
-                            scope.launch {
-                                c.ledger.forgetHabit(tx.id)
-                                context.toast("Đã quên. Lần sau app sẽ hỏi lại.")
-                            }
-                        }) { Text("Đừng tự xếp theo khoản này nữa") }
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    c.ledger.forgetHabit(tx.id)
+                                    context.toast("Đã quên. Lần sau app sẽ hỏi lại.")
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                        ) { Text("Đừng tự xếp theo khoản này nữa") }
                     }
 
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(12.dp))
                     HorizontalDivider(color = palette.subtleDivider)
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(12.dp))
 
-                    Text("Khoản định kỳ", style = MaterialTheme.typography.titleSmall)
-                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconSquircle(AppIcons.CalendarCheck, MaterialTheme.colorScheme.primary, size = 36.dp, iconSize = 17.dp)
+                        Text("Khoản định kỳ", style = MaterialTheme.typography.titleSmall)
+                    }
+                    Spacer(Modifier.height(8.dp))
                     if (bills.isEmpty()) {
                         Hint("Thêm các khoản cố định (tiền nhà, điện, mạng…) ở mục Định kỳ để gắn giao dịch này.")
                     } else {
