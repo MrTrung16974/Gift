@@ -232,19 +232,31 @@ fun BudgetScreen(modifier: Modifier) {
                         else -> MaterialTheme.colorScheme.primaryContainer
                     }
 
-                    GlassCard {
+                    val isAlarm = level != BudgetCalculator.NONE
+                    GlassCard(
+                        containerColor = if (isAlarm) palette.criticalContainer.copy(alpha = if (palette.isDark) 0.55f else 0.78f) else palette.cardSurface,
+                        borderColor = if (isAlarm) palette.alarm else palette.cardBorder,
+                    ) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                IconSquircle(visual.icon, visual.color, size = 42.dp, iconSize = 20.dp)
+                                IconSquircle(visual.icon, if (isAlarm) palette.alarm else visual.color, size = 42.dp, iconSize = 20.dp)
                                 Column(Modifier.weight(1f)) {
                                     Text(title, style = MaterialTheme.typography.titleMedium)
                                     Hint("Theo ${b.period.label.lowercase()} · còn $daysLeft ngày")
                                 }
-                                StatusPill("$pct%", if (level == BudgetCalculator.NONE) barColor else Color.White, background = badgeBg)
+                                StatusPill(
+                                    text = when (level) {
+                                        BudgetCalculator.EXCEEDED -> "VƯỢT · $pct%"
+                                        BudgetCalculator.WARNING -> "SẮP HẾT · $pct%"
+                                        else -> "$pct%"
+                                    },
+                                    color = if (isAlarm) Color.White else barColor,
+                                    background = badgeBg,
+                                )
                             }
 
                             // Thanh tiến độ chuyển sắc bo tròn mượt

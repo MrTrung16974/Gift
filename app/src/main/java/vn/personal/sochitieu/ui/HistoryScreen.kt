@@ -4,10 +4,14 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.produceState
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -17,6 +21,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -160,6 +165,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
 
     val totalReviewCount = remember(txs) { txs.count { it.needsReview } }
     val waiting = remember(txs) { txs.sumOf(Splits::remaining) }
+    val waitingCount = remember(txs) { txs.count { Splits.remaining(it) > 0 } }
     val attentionBills = remember(bills, txs, today) { MonthlyBills.needingAttention(bills, txs, today) }
 
     val todayExpense = remember(txs, today) {
@@ -436,8 +442,26 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
                 Choices(
                     options = Filter.entries,
                     selected = filter,
-                    label = { if (it == Filter.REVIEW && totalReviewCount > 0) "${it.label} ($totalReviewCount)" else it.label },
+                    label = {
+                        when {
+                            it == Filter.REVIEW && totalReviewCount > 0 -> "${it.label} ($totalReviewCount)"
+                            it == Filter.WAITING && waitingCount > 0 -> "${it.label} ($waitingCount)"
+                            else -> it.label
+                        }
+                    },
                 ) { filter = it }
+            }
+
+            if (filter == Filter.WAITING && waiting > 0) {
+                item(key = "waiting_summary") {
+                    NoticeBanner(
+                        icon = AppIcons.Users,
+                        tint = MaterialTheme.colorScheme.primary,
+                        container = MaterialTheme.colorScheme.primaryContainer,
+                        title = "Đang chờ trả lại ${displayVnd(waiting, LocalHideAmounts.current)}",
+                        detail = "$waitingCount khoản trả trước cho nhóm · chạm từng khoản để ghi nhận khi nhận tiền.",
+                    )
+                }
             }
 
             if (filter == Filter.REVIEW && totalReviewCount > 1) {
@@ -641,45 +665,152 @@ private fun MonthSwitcherStrip(
 /** Số tiền còn tiêu được trong tháng này; chạm để xem cách tính ở trang Báo cáo. */
 @Composable
 private fun LeftThisMonth(plan: MonthPlan, today: LocalDate, onOpen: () -> Unit) {
+    val palette = LocalPalette.current
     val hidden = LocalHideAmounts.current
     val noSalary = plan.income == 0L
     val short = !noSalary && plan.left < 0
     val perDay = plan.perDay(today)
-    val daily = if (perDay > 0) "khoảng ${displayVnd(perDay, hidden)} mỗi ngày đến hết tháng" else null
+    val daysLeft = (plan.month.lengthOfMonth() - today.dayOfMonth + 1).coerceAtLeast(1)
+    val leftRatio by animateFloatAsState(
+        targetValue = when {
+            noSalary || plan.income <= 0L -> 0f
+            short -> 1f
+            else -> (plan.left.toFloat() / plan.income).coerceIn(0f, 1f)
+        },
+        animationSpec = tween(700, easing = FastOutSlowInEasing),
+        label = "left_this_month_bar",
+    )
     val detail = when {
-        noSalary -> "Tháng này chưa có tiền lương nên chưa tính được."
+        noSalary -> "Tháng này chưa có tiền lương · chạm để xem kế hoạch."
         short -> "Đã tính cả khoản cố định và định kỳ sắp phải đóng."
-        plan.toSave > 0 && plan.left <= plan.toSave -> "Theo kế hoạch, phần này là để dành, đầu tư."
-        plan.toSave > 0 -> "Gồm ${displayVnd(plan.toSave, hidden)} định để dành, đầu tư." + daily?.let { " Trừ ra còn $it." }.orEmpty()
-        else -> daily?.replaceFirstChar(Char::uppercase)?.plus(".")
+        plan.toSave > 0 && plan.left <= plan.toSave -> "Theo kế hoạch, phần này dành cho để dành, đầu tư."
+        plan.toSave > 0 -> "Gồm ${displayVnd(plan.toSave, hidden)} để dành, đầu tư · còn $daysLeft ngày trong tháng."
+        perDay > 0 -> "Gợi ý chi đều cho $daysLeft ngày còn lại đến hết tháng."
+        else -> null
     }
-    Surface(onClick = onOpen, shape = RoundedCornerShape(16.dp), color = Color.White.copy(alpha = 0.13f)) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+
+    Surface(
+        onClick = onOpen,
+        shape = RoundedCornerShape(18.dp),
+        color = if (short) palette.alarmFill.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.14f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (short) Color(0xFFFF8A8A).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.22f),
+        ),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                short -> palette.alarmFill.copy(alpha = 0.75f)
+                                noSalary -> Color(0xFFFDE68A).copy(alpha = 0.22f)
+                                else -> Color(0xFF6EE7B7).copy(alpha = 0.22f)
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (short) AppIcons.AlertTriangle else AppIcons.PieChart,
+                        contentDescription = null,
+                        tint = when {
+                            short -> Color.White
+                            noSalary -> Color(0xFFFDE68A)
+                            else -> Color(0xFF6EE7B7)
+                        },
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
                 Text(
                     if (short) "Đang thiếu trong tháng" else "Còn được tiêu trong tháng",
+                    Modifier.weight(1f),
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.85f),
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontWeight = FontWeight.Medium,
                 )
-                if (!noSalary) {
+                if (short) {
+                    StatusPill("Thiếu lương", Color.White, background = palette.alarmFill)
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Kế hoạch", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.8f))
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Xem cách tính",
+                            tint = Color.White.copy(alpha = 0.8f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+
+            if (!noSalary) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     AmountText(
                         amount = kotlin.math.abs(plan.left),
                         prefix = if (short) "−" else "",
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.headlineSmall,
                         color = if (short) Color(0xFFFCA5A5) else Color(0xFF6EE7B7),
                         fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (perDay > 0) {
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.White.copy(alpha = 0.18f),
+                        ) {
+                            Text(
+                                "~${displayVnd(perDay, hidden)}/ngày",
+                                Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
                 }
-                if (detail != null) Text(detail, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
+
+                // Thanh tỷ lệ lương còn lại trong tháng
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.White.copy(alpha = 0.16f)),
+                ) {
+                    if (leftRatio > 0f) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(leftRatio.coerceAtLeast(0.03f))
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (short) Color(0xFFFF5252) else Color(0xFF6EE7B7)),
+                        )
+                    }
+                }
             }
-            Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight, "Xem cách tính",
-                tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(20.dp),
-            )
+
+            if (detail != null) {
+                Text(
+                    detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (noSalary) Color(0xFFFDE68A) else Color.White.copy(alpha = 0.82f),
+                )
+            }
         }
     }
 }

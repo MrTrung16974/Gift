@@ -283,39 +283,127 @@ fun ReportScreen(modifier: Modifier) {
         }
 
         if (plan != null) {
-            PlanHero(plan, report.needsReview)
+            PlanHero(plan, report.needsReview, today.takeIf { isCurrent })
             PlanCard(plan, onPickIncome = { pickingIncome = true }) { editingPlan = true }
             if (isCurrent) GoalCard(goalProgress, groups)
         } else {
             HeroBannerCard {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Tổng chi", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.85f))
-                    AmountText(report.expense, style = MaterialTheme.typography.displaySmall, color = Color.White, fontWeight = FontWeight.Bold)
-                    changeFromBefore(report, today, hidden)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f)) }
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Tổng thu", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
-                            AmountText(report.income, prefix = if (report.income > 0) "+" else "", style = MaterialTheme.typography.titleMedium, color = Color(0xFF6EE7B7), fontWeight = FontWeight.Bold)
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text("Chênh lệch", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
-                            AmountText(report.net, prefix = if (report.net > 0) "+" else "", style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Tổng chi",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.85f),
+                        )
+                        report.expenseDeltaPercent?.let { delta ->
+                            val badge = when {
+                                delta > 0 -> "↑ $delta%"
+                                delta < 0 -> "↓ ${-delta}%"
+                                else -> "= kỳ trước"
+                            }
+                            StatusPill(
+                                text = badge,
+                                color = if (delta > 0) Color(0xFFFEE2E2) else Color(0xFFD1FAE5),
+                                background = Color.White.copy(alpha = 0.18f),
+                            )
                         }
                     }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        AmountText(report.expense, style = MaterialTheme.typography.displaySmall, color = Color.White, fontWeight = FontWeight.Bold)
+                        changeFromBefore(report, today, hidden)?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.84f))
+                        }
+                    }
+
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
+
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.White.copy(alpha = 0.13f),
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    Modifier.size(30.dp).clip(CircleShape).background(Color(0xFF6EE7B7).copy(alpha = 0.22f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(AppIcons.ArrowDownLeft, null, tint = Color(0xFF6EE7B7), modifier = Modifier.size(15.dp))
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text("Tổng thu", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.8f), maxLines = 1)
+                                    AmountText(
+                                        amount = report.income,
+                                        prefix = if (report.income > 0) "+" else "",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = Color(0xFF6EE7B7),
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
+
+                        val netAccent = if (report.net >= 0) Color(0xFFBAE6FD) else Color(0xFFFDA4AF)
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.White.copy(alpha = 0.13f),
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    Modifier.size(30.dp).clip(CircleShape).background(netAccent.copy(alpha = 0.22f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        if (report.net >= 0) AppIcons.Sparkles else AppIcons.ArrowUpRight,
+                                        null,
+                                        tint = netAccent,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text("Chênh lệch", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.8f), maxLines = 1)
+                                    AmountText(
+                                        amount = report.net,
+                                        prefix = if (report.net > 0) "+" else "",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     if (report.setAside > 0) {
                         Text(
                             "Chênh lệch đã trừ ${displayVnd(report.setAside, hidden)} gửi tiết kiệm.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.78f),
+                            color = Color.White.copy(alpha = 0.8f),
                         )
                     }
                     if (report.needsReview > 0) {
-                        Text(
-                            "Có ${report.needsReview} giao dịch chưa xác nhận, chưa tính vào tổng.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFFDE68A),
-                        )
+                        Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFFD97706).copy(alpha = 0.38f)) {
+                            Text(
+                                "Có ${report.needsReview} giao dịch chưa xác nhận, chưa tính vào tổng.",
+                                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFEF3C7),
+                            )
+                        }
                     }
                 }
             }

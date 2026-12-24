@@ -14,9 +14,15 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.HorizontalDivider
@@ -134,10 +140,30 @@ class MainActivity : FragmentActivity() {
 
 @Composable
 private fun LoadingLedger() {
+    val palette = LocalPalette.current
     var slow by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { delay(300); slow = true }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.Center) {
-        if (slow) CircularProgressIndicator()
+        if (slow) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Brush.linearGradient(palette.heroGradient)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(AppIcons.Wallet, null, tint = Color.White, modifier = Modifier.size(30.dp))
+                }
+                Text("Sổ Chi Tiêu", style = MaterialTheme.typography.titleLarge)
+                Hint("Đang mở dữ liệu của bạn…")
+                Spacer(Modifier.height(4.dp))
+                CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.5.dp)
+            }
+        }
     }
 }
 

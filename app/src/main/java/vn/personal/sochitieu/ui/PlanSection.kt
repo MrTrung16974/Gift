@@ -69,10 +69,11 @@ import vn.personal.sochitieu.data.PlanGroupEntity
 import vn.personal.sochitieu.domain.BudgetCalculator
 import vn.personal.sochitieu.domain.MonthPlan
 import vn.personal.sochitieu.domain.displayVnd
+import java.time.LocalDate
 
 /** Dòng đầu trang báo cáo tháng: thu vào, trừ cố định, trừ đã dùng, còn lại bao nhiêu. */
 @Composable
-fun PlanHero(plan: MonthPlan, needsReview: Int) = HeroBannerCard {
+fun PlanHero(plan: MonthPlan, needsReview: Int, today: LocalDate? = null) = HeroBannerCard {
     val palette = LocalPalette.current
     val faded = Color.White.copy(alpha = 0.85f)
     val hidden = LocalHideAmounts.current
@@ -110,6 +111,46 @@ fun PlanHero(plan: MonthPlan, needsReview: Int) = HeroBannerCard {
             color = if (deficit) Color(0xFFFCA5A5) else Color.White,
             fontWeight = FontWeight.Bold,
         )
+
+        if (today != null && plan.income > 0 && plan.left > 0) {
+            val perDay = plan.perDay(today)
+            val daysLeft = (plan.month.lengthOfMonth() - today.dayOfMonth + 1).coerceAtLeast(1)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color.White.copy(alpha = 0.15f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = if (perDay > 0) AppIcons.Sparkles else AppIcons.Savings,
+                        contentDescription = null,
+                        tint = Color(0xFF6EE7B7),
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            if (perDay > 0) "Mức tiêu gợi ý: ~${displayVnd(perDay, hidden)}/ngày"
+                            else "Phần còn lại dành cho để dành, đầu tư",
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (perDay > 0) {
+                            Text(
+                                if (plan.toSave > 0) "Còn $daysLeft ngày · đã trừ ${displayVnd(plan.toSave, hidden)} định để dành, đầu tư"
+                                else "Chia đều cho $daysLeft ngày còn lại của tháng",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.8f),
+                            )
+                        }
+                    }
+                }
+            }
+        }
 
         if (plan.income == 0L) {
             Surface(shape = RoundedCornerShape(12.dp), color = Color.White.copy(alpha = 0.15f)) {
