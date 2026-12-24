@@ -8,6 +8,12 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 
+/** Một giao dịch nằm trong số đã dùng; [amount] là phần được tính, âm khi rút tiết kiệm. */
+data class PlanEntry(val tx: TransactionEntity, val amount: Long)
+
+/** Tiền đang giữ cho một khoản định kỳ chưa đóng; [setAside] là phần để ra cho kỳ 6 tháng, 1 năm. */
+data class PlanDue(val bill: MonthlyBillEntity, val amount: Long, val setAside: Boolean)
+
 /** Một khoản trong kế hoạch tháng. */
 data class PlanLine(
     val group: PlanGroupEntity,
@@ -18,6 +24,10 @@ data class PlanLine(
     val due: Long,
     /** Phần để ra cho khoản đóng theo 6 tháng hoặc năm. */
     val setAside: Long = 0,
+    /** Từng giao dịch làm nên [used], mới nhất trước. */
+    val entries: List<PlanEntry> = emptyList(),
+    /** Từng khoản làm nên [due]. */
+    val dues: List<PlanDue> = emptyList(),
 ) {
     val isFixed get() = group.fixedAmount != null
     val remaining get() = planned - used - due
@@ -49,6 +59,9 @@ data class MonthPlan(
     val otherIncome: Long = 0,
     /** Tiền trả trước trong tháng còn chờ người khác trả lại; đang nằm trong phần đã chi. */
     val waiting: Long = 0,
+    val otherEntries: List<PlanEntry> = emptyList(),
+    val otherDues: List<PlanDue> = emptyList(),
+    val unassignedEntries: List<PlanEntry> = emptyList(),
 ) {
     val otherBills get() = otherBillsPaid + otherBillsDue
     val fixedCost get() = lines.filter { it.isFixed }.sumOf(::fixedCostOf) + otherBills
@@ -111,6 +124,10 @@ data class MonthPlan(
             var billsPaid = 0L
             var unassigned = 0L
             var netSaving = 0L
+            val entries = mutableMapOf<Long, MutableList<PlanEntry>>()
+            val billEntries = mutableListOf<PlanEntry>()
+            val looseEntries = mutableListOf<PlanEntry>()
+            fun entriesOf(group: Long?, other: MutableList<PlanEntry>) = if (group != null) entries.getOrPut(group) { mutableListOf() } else other
             txs.filterNot { it.needsReview }.forEach { tx ->
                 val amount = if (tx.type == TxType.SAVING) tx.amount else BudgetCalculator.spentOf(tx)
                 if (amount == 0L) return@forEach
@@ -118,10 +135,16 @@ data class MonthPlan(
                 if (bill != null && MonthlyBills.isPeriodic(bill)) return@forEach // Tính riêng bên dưới.
                 val group = when {
                     bill != null -> groupOf(bill)
-                    tx.type == TxType.SAVING -> { netSaving += if (tx.direction == Direction.OUT) amount else -amount; return@forEach }
+                    tx.type == TxType.SAVING -> {
+                        val signed = if (tx.direction == Direction.OUT) amount else -amount
+                        netSaving += signed
+                        entriesOf(savingsGroup, looseEntries) += PlanEntry(tx, signed)
+                        return@forEach
+                    }
                     tx.type == TxType.TRANSFER -> feeGroup
                     else -> groupOfCategory[tx.categoryId]
                 }
+                entriesOf(group, if (bill != null) billEntries else looseEntries) += PlanEntry(tx, amount)
                 if (group != null) used.merge(group, amount, Long::plus)
                 else if (bill != null) billsPaid += amount
                 else unassigned += amount
@@ -136,6 +159,13 @@ data class MonthPlan(
                     val charge = (now - covered).coerceAtLeast(0)
                     val group = groupOf(bill)
                     if (group != null) used.merge(group, charge, Long::plus) else billsPaid += charge
+                    var free = covered // Phần đã để dành từ các tháng trước trừ vào lần đóng sớm nhất.
+                    list.filter { it.occurredAt in range }.sortedBy { it.occurredAt }.forEach { tx ->
+                        val paid = tx.amount - tx.reimbursed
+                        val fromBefore = minOf(free, paid)
+                        free -= fromBefore
+                        entriesOf(group, billEntries) += PlanEntry(tx, paid - fromBefore)
+                    }
                 }
             }
             // Rút sổ gửi từ tháng trước không được tính thành "đã dùng" số âm.
@@ -150,6 +180,10 @@ data class MonthPlan(
             // Tiền để ra thì tháng đã qua cũng tính, vì lần đóng sau này được trừ đi đúng số đó.
             val setAside = bills.filter(MonthlyBills::isPeriodic).groupBy(::groupOf)
                 .mapValues { (_, list) -> list.sumOf { MonthlyBills.setAside(it, month.toIndex(), all, zone) } }
+            val dues = (open.map { PlanDue(it.bill, it.bill.expectedAmount, setAside = false) } +
+                bills.filter(MonthlyBills::isPeriodic).map { PlanDue(it, MonthlyBills.setAside(it, month.toIndex(), all, zone), setAside = true) })
+                .filter { it.amount > 0 }.groupBy { groupOf(it.bill) }
+            fun newestFirst(list: List<PlanEntry>?) = list.orEmpty().sortedByDescending { it.tx.occurredAt }
             fun dueIn(group: Long?) = (due[group] ?: 0) + (setAside[group] ?: 0)
 
             val planIncome = PlanIncome(all)
@@ -160,11 +194,14 @@ data class MonthPlan(
                 otherIncome = extra.sumOf(ReportBuilder::incomeOf),
                 waiting = txs.filterNot { it.needsReview }.sumOf(Splits::remaining),
                 lines = groups.sortedWith(compareBy({ it.position }, { it.id }))
-                    .map { PlanLine(it, it.fixedAmount ?: 0, used[it.id] ?: 0, dueIn(it.id), setAside[it.id] ?: 0) },
+                    .map { PlanLine(it, it.fixedAmount ?: 0, used[it.id] ?: 0, dueIn(it.id), setAside[it.id] ?: 0, newestFirst(entries[it.id]), dues[it.id].orEmpty()) },
                 otherBillsPaid = billsPaid,
                 otherBillsDue = dueIn(null),
                 otherSetAside = setAside[null] ?: 0,
                 unassigned = unassigned,
+                otherEntries = newestFirst(billEntries),
+                otherDues = dues[null].orEmpty(),
+                unassignedEntries = newestFirst(looseEntries),
             )
             val shares = share(draft.pool, draft.lines.map { if (it.isFixed) 0 else it.group.percent })
             return draft.copy(lines = draft.lines.mapIndexed { i, line -> if (line.isFixed) line else line.copy(planned = shares[i]) })

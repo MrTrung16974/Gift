@@ -1002,7 +1002,7 @@ private fun signedAmount(tx: TransactionEntity) = when (tx.type) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TransactionDetailSheet(
+internal fun TransactionDetailSheet(
     tx: TransactionEntity,
     all: List<TransactionEntity>,
     categories: List<CategoryEntity>,
@@ -1327,7 +1327,7 @@ private fun MergeDialog(tx: TransactionEntity, all: List<TransactionEntity>, onC
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TransactionEditorSheet(
+internal fun TransactionEditorSheet(
     initial: TransactionEntity?,
     categories: List<CategoryEntity>,
     onClose: () -> Unit,

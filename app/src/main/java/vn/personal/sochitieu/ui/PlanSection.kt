@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -68,6 +70,9 @@ import vn.personal.sochitieu.data.MonthlyBillEntity
 import vn.personal.sochitieu.data.PlanGroupEntity
 import vn.personal.sochitieu.domain.BudgetCalculator
 import vn.personal.sochitieu.domain.MonthPlan
+import vn.personal.sochitieu.domain.PlanDue
+import vn.personal.sochitieu.domain.PlanEntry
+import vn.personal.sochitieu.domain.TxType
 import vn.personal.sochitieu.domain.displayVnd
 import java.time.LocalDate
 
@@ -244,7 +249,7 @@ private fun HeroRow(label: String, amount: Long, sign: String, color: Color, det
 
 /** Mỗi khoản một con số chính: khoản cố định là số phải đóng, khoản còn lại là số còn được tiêu. */
 @Composable
-fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onEdit: () -> Unit) = GlassCard {
+fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onOpen: (Long) -> Unit, onEdit: () -> Unit) = GlassCard {
     val palette = LocalPalette.current
     val hidden = LocalHideAmounts.current
     fun money(amount: Long) = displayVnd(amount, hidden)
@@ -258,7 +263,7 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onEdit: () -> Unit) = Gl
         IconSquircle(AppIcons.PieChart, MaterialTheme.colorScheme.primary, size = 40.dp, iconSize = 19.dp)
         Column(Modifier.weight(1f)) {
             Text("Chia lương tháng này", style = MaterialTheme.typography.titleMedium)
-            Hint("Trừ khoản cố định trước, phần còn lại chia theo tỷ lệ")
+            Hint("Chạm vào từng khoản để xem giao dịch bên trong")
         }
         FilledTonalButton(
             onClick = onEdit,
@@ -327,8 +332,9 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onEdit: () -> Unit) = Gl
                 value = money(cost),
                 done = line.used,
                 total = cost,
-                detail = "Đã đóng ${money(line.used)}" + if (cost > line.planned) ", vượt ${money(cost - line.planned)} so với dự định" else "",
+                detail = "Đã đóng ${money(line.used)}${countText(line.entries)}" + if (cost > line.planned) ", vượt ${money(cost - line.planned)} so với dự định" else "",
                 warn = cost > line.planned,
+                onClick = { onOpen(line.group.id) },
             )
         }
         if (plan.otherBills > 0) {
@@ -340,7 +346,8 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onEdit: () -> Unit) = Gl
                 value = money(plan.otherBills),
                 done = plan.otherBillsPaid,
                 total = plan.otherBills,
-                detail = "Đã đóng ${money(plan.otherBillsPaid)}",
+                detail = "Đã đóng ${money(plan.otherBillsPaid)}${countText(plan.otherEntries)}",
+                onClick = { onOpen(PLAN_OTHER_BILLS) },
                 note = if (plan.otherSetAside > 0) "Có ${money(plan.otherSetAside)} để dành cho kỳ 6 tháng, 1 năm" else null,
             )
         }
@@ -414,6 +421,7 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onEdit: () -> Unit) = Gl
             warn = over || line.level != BudgetCalculator.NONE,
             positive = savingsDone,
             alarm = alarm,
+            onClick = { onOpen(line.group.id) },
         )
     }
     if (plan.unassigned > 0) {
@@ -425,8 +433,9 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onEdit: () -> Unit) = Gl
             value = money(plan.unassigned),
             done = 0,
             total = 0,
-            detail = "Chọn mục cho giao dịch ở phần bên dưới để vào đúng khoản",
+            detail = "Chạm để xem và chọn mục cho từng giao dịch",
             warn = true,
+            onClick = { onOpen(PLAN_UNASSIGNED) },
         )
     }
 }
@@ -473,6 +482,7 @@ private fun PlanRow(
     warn: Boolean = false,
     positive: Boolean = false,
     alarm: String? = null,
+    onClick: () -> Unit,
 ) {
     val palette = LocalPalette.current
     val red = if (alarm != null) palette.alarm else palette.critical
@@ -488,12 +498,13 @@ private fun PlanRow(
         label = "plan_bar_$name",
     )
 
-    val frame = if (alarm == null) Modifier.padding(vertical = 9.dp)
+    val frame = if (alarm == null) Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Xem giao dịch", onClick = onClick).padding(vertical = 9.dp)
     else Modifier
         .padding(vertical = 5.dp)
         .clip(RoundedCornerShape(16.dp))
         .background(palette.criticalContainer.copy(alpha = if (palette.isDark) 0.65f else 0.85f))
         .border(1.5.dp, red, RoundedCornerShape(16.dp))
+        .clickable(onClickLabel = "Xem giao dịch", onClick = onClick)
         .padding(12.dp)
 
     Column(Modifier.fillMaxWidth().then(frame), verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -538,6 +549,10 @@ private fun PlanRow(
                     else -> MaterialTheme.colorScheme.onSurface
                 },
             )
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f), modifier = Modifier.size(16.dp),
+            )
         }
 
         if (total > 0) {
@@ -564,6 +579,104 @@ private fun PlanRow(
             Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+/** Hai dòng không phải nhóm trong kế hoạch, dùng chung chỗ với mã nhóm. */
+const val PLAN_OTHER_BILLS = -1L
+const val PLAN_UNASSIGNED = -2L
+
+private fun countText(entries: List<PlanEntry>) = if (entries.isEmpty()) "" else " · ${entries.size} giao dịch"
+
+/** Mọi giao dịch và khoản chưa đóng làm nên con số của một dòng trong kế hoạch. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PlanEntriesSheet(
+    plan: MonthPlan, key: Long, categories: List<CategoryEntity>, bills: List<MonthlyBillEntity>,
+    onOpenTx: (Long) -> Unit, onClose: () -> Unit,
+) {
+    val hidden = LocalHideAmounts.current
+    val palette = LocalPalette.current
+    val line = plan.lines.find { it.group.id == key }
+    val name: String
+    val entries: List<PlanEntry>
+    val dues: List<PlanDue>
+    when {
+        line != null -> { name = line.group.name; entries = line.entries; dues = line.dues }
+        key == PLAN_OTHER_BILLS -> { name = "Khoản định kỳ khác"; entries = plan.otherEntries; dues = plan.otherDues }
+        key == PLAN_UNASSIGNED -> { name = "Chưa xếp vào khoản nào"; entries = plan.unassignedEntries; dues = emptyList() }
+        else -> return
+    }
+    val categoryNames = remember(categories) { categories.associate { it.id to it.name } }
+    val billNames = remember(bills) { bills.associate { it.id to it.name } }
+
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.background,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        LazyColumn(
+            Modifier.fillMaxWidth().navigationBarsPadding(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
+        ) {
+            item {
+                Text(name, style = MaterialTheme.typography.headlineSmall)
+                Hint("Tháng ${plan.month.monthValue}/${plan.month.year} · chạm vào giao dịch để xem hoặc đổi mục")
+                Spacer(Modifier.height(14.dp))
+                EntriesHeader(if (line?.group?.isSavings == true) "Đã để dành" else "Đã chi", entries.size, entries.sumOf { it.amount })
+                if (entries.isEmpty()) Hint("Chưa có giao dịch nào trong tháng.", Modifier.padding(vertical = 8.dp))
+            }
+            items(entries, key = { it.tx.id }) { (tx, amount) ->
+                HorizontalDivider(color = palette.subtleDivider)
+                Row(
+                    Modifier.fillMaxWidth().clickable(onClickLabel = "Xem giao dịch") { onOpenTx(tx.id) }.padding(vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(tx.content.ifBlank { "Không có nội dung" }, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Hint("${dateTimeText(tx.occurredAt)} · ${tx.bank.label}")
+                        // Vì sao giao dịch nằm ở đây.
+                        val reason = when {
+                            tx.type == TxType.TRANSFER -> "Phí chuyển khoản"
+                            tx.billId != null && tx.billId in billNames -> "Khoản định kỳ: ${billNames[tx.billId]}"
+                            tx.type == TxType.SAVING -> if (amount < 0) "Rút tiết kiệm" else "Gửi tiết kiệm"
+                            else -> "Mục: ${categoryNames[tx.categoryId] ?: "chưa chọn"}"
+                        }
+                        Hint(reason)
+                        if (kotlin.math.abs(amount) != tx.amount) Hint("Chỉ tính một phần của giao dịch ${displayVnd(tx.amount, hidden)}")
+                    }
+                    AmountText(kotlin.math.abs(amount), prefix = if (amount < 0) "−" else "", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+            }
+            if (dues.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(18.dp))
+                    EntriesHeader("Chưa đóng, đang giữ tiền", dues.size, dues.sumOf { it.amount })
+                }
+                items(dues, key = { "due_${it.bill.id}" }) { due ->
+                    HorizontalDivider(color = palette.subtleDivider)
+                    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(due.bill.name, style = MaterialTheme.typography.bodyMedium)
+                            Hint(if (due.setAside) "Để ra tháng này cho kỳ ${due.bill.everyMonths} tháng" else "Hạn ngày ${due.bill.dueDay} · sửa ở tab Định kỳ")
+                        }
+                        AmountText(due.amount, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EntriesHeader(title: String, count: Int, total: Long) = Row(
+    Modifier.fillMaxWidth().padding(bottom = 6.dp),
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Text("$title ($count)", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+    AmountText(kotlin.math.abs(total), prefix = if (total < 0) "−" else "", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 }
 
 /** Danh sách các khoản; chạm vào một khoản để sửa số tiền, tỷ lệ và những gì thuộc về nó. */

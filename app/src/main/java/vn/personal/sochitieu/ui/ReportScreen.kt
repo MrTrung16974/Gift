@@ -140,6 +140,9 @@ fun ReportScreen(modifier: Modifier) {
     var bank by rememberSaveable { mutableStateOf<Bank?>(null) }
     var editingPlan by remember { mutableStateOf(false) }
     var pickingIncome by remember { mutableStateOf(false) }
+    var openPlanKey by rememberSaveable { mutableStateOf<Long?>(null) }
+    var openTxId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var editingTxId by rememberSaveable { mutableStateOf<Long?>(null) }
 
     val anchor = LocalDate.ofEpochDay(anchorDay)
     val period = if (kind == PeriodKind.CUSTOM) {
@@ -201,6 +204,15 @@ fun ReportScreen(modifier: Modifier) {
 
     if (editingPlan) PlanEditorSheet(groups, categories, bills) { editingPlan = false }
     if (pickingIncome) PlanIncomeSheet(txs, period.range(zone)) { pickingIncome = false }
+    // Đóng giao dịch thì quay lại danh sách của khoản đang xem.
+    val openTx = remember(txs, openTxId) { openTxId?.let { id -> txs.find { it.id == id } } }
+    val editingTx = remember(txs, editingTxId) { editingTxId?.let { id -> txs.find { it.id == id } } }
+    val planKey = openPlanKey
+    when {
+        editingTx != null -> TransactionEditorSheet(editingTx, categories) { editingTxId = null }
+        openTx != null -> TransactionDetailSheet(openTx, txs, categories, bills, onClose = { openTxId = null }, onEdit = { editingTxId = openTx.id; openTxId = null })
+        plan != null && planKey != null -> PlanEntriesSheet(plan, planKey, categories, bills, onOpenTx = { openTxId = it }) { openPlanKey = null }
+    }
     if (picking) {
         PeriodPicker(period, today, onDismiss = { picking = false }) { from, to ->
             if (kind == PeriodKind.CUSTOM) { customFrom = from.toEpochDay(); customTo = to.toEpochDay() } else anchorDay = from.toEpochDay()
@@ -284,7 +296,7 @@ fun ReportScreen(modifier: Modifier) {
 
         if (plan != null) {
             PlanHero(plan, report.needsReview, today.takeIf { isCurrent })
-            PlanCard(plan, onPickIncome = { pickingIncome = true }) { editingPlan = true }
+            PlanCard(plan, onPickIncome = { pickingIncome = true }, onOpen = { openPlanKey = it }) { editingPlan = true }
             if (isCurrent) GoalCard(goalProgress, groups)
         } else {
             HeroBannerCard {
@@ -417,7 +429,7 @@ fun ReportScreen(modifier: Modifier) {
             } else {
                 Hint(listOfNotNull(changeFromBefore(report, today, hidden).takeIf { plan != null }, "Chạm vào một mục để xem từng khoản.").joinToString(". "))
                 Spacer(Modifier.height(14.dp))
-                SpendSection(report, categories, hidden) { tx, categoryId -> c.scope.launch { c.ledger.setCategory(tx, categoryId) } }
+                SpendSection(report, categories, hidden, onOpen = { openTxId = it }) { tx, categoryId -> c.scope.launch { c.ledger.setCategory(tx, categoryId) } }
             }
         }
 
@@ -774,7 +786,7 @@ private fun PeriodPicker(period: ReportPeriod, today: LocalDate, onDismiss: () -
 }
 
 @Composable
-private fun SpendSection(report: PeriodReport, categories: List<CategoryEntity>, hidden: Boolean, onCategory: (Long, Long) -> Unit) {
+private fun SpendSection(report: PeriodReport, categories: List<CategoryEntity>, hidden: Boolean, onOpen: (Long) -> Unit, onCategory: (Long, Long) -> Unit) {
     val palette = LocalPalette.current
     val items = report.items
     val visuals = items.map { categoryVisual(it.name, palette, it.isBill) }
@@ -881,7 +893,7 @@ private fun SpendSection(report: PeriodReport, categories: List<CategoryEntity>,
                             enter = fadeIn() + expandVertically(),
                             exit = fadeOut() + shrinkVertically(),
                         ) {
-                            SpendDetails(item, categories, onCategory)
+                            SpendDetails(item, categories, onOpen, onCategory)
                         }
                     }
                 }
@@ -900,13 +912,16 @@ private fun changeText(item: SpendItem): String? = PeriodReport.percentChange(it
 
 /** Các khoản trong một mục. Khoản chưa phân loại có thể chọn mục ngay tại đây. */
 @Composable
-private fun SpendDetails(item: SpendItem, categories: List<CategoryEntity>, onCategory: (Long, Long) -> Unit) {
+private fun SpendDetails(item: SpendItem, categories: List<CategoryEntity>, onOpen: (Long) -> Unit, onCategory: (Long, Long) -> Unit) {
     val palette = LocalPalette.current
     var limit by remember(item.key) { mutableIntStateOf(PAGE) }
     Column(Modifier.padding(start = 12.dp, end = 6.dp, bottom = 8.dp)) {
         item.txs.take(limit).forEach { tx ->
             HorizontalDivider(color = palette.subtleDivider)
-            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth().clickable(onClickLabel = "Xem giao dịch") { onOpen(tx.id) }.padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Column(Modifier.weight(1f)) {
                     Text(tx.content.ifBlank { "Không có nội dung" }, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text("${dateTimeText(tx.occurredAt)} · ${tx.bank.label}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

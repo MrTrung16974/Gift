@@ -110,6 +110,33 @@ class MonthPlanTest {
         assertEquals(0L, plan(listOf(income(4_000_000))).perDay(today))
     }
 
+    @Test fun everyLineListsExactlyWhatItsNumbersAreMadeOf() {
+        val m = month.toIndex()
+        val power = bill(1, 900_000, "Nhà")
+        val water = bill(2, 177_000, "Nhà")
+        val yearly = bill(3, 12_000_000, "Nhà").copy(startMonth = m - 11, everyMonths = 12, dueMonth = m)
+        val gym = bill(4, 500_000, null)
+        val txs = listOf(
+            income(40_000_000),
+            tx(1, amount = 922_967).copy(billId = 1, billMonth = m),
+            tx(2, amount = 5_000_000).copy(billId = 3, billMonth = m),
+            tx(3, amount = 7_000_000, time = at("2026-12-22T11:00:00")).copy(billId = 3, billMonth = m),
+            tx(4, amount = 300_000, categoryId = 1), tx(5, amount = 200_000, categoryId = 2),
+            tx(6, amount = 5_003_000, type = TxType.TRANSFER, fee = 3_000), tx(7, amount = 4_000_000, type = TxType.SAVING),
+            tx(8, direction = Direction.IN, amount = 1_000_000, type = TxType.SAVING), tx(9, amount = 800_000, categoryId = 1, review = true),
+        )
+        val p = plan(txs, listOf(power, water, yearly, gym))
+        p.lines.forEach { line ->
+            assertEquals(line.group.name, line.used, line.entries.sumOf { it.amount })
+            assertEquals(line.group.name, line.due, line.dues.sumOf { it.amount })
+        }
+        assertEquals(p.otherBillsPaid to p.otherBillsDue, p.otherEntries.sumOf { it.amount } to p.otherDues.sumOf { it.amount })
+        assertEquals(p.unassigned, p.unassignedEntries.sumOf { it.amount })
+        // Kỳ năm đã để dành 11 triệu từ trước nên hai lần đóng 12 triệu chỉ tính 1 triệu.
+        assertEquals(mapOf(1L to 922_967L, 2L to 0L, 3L to 1_000_000L), p.line("Nhà").entries.associate { it.tx.id to it.amount })
+        assertEquals(listOf("b2"), p.line("Nhà").dues.map { it.bill.name })
+    }
+
     @Test fun payingABillMovesItFromDueToUsed() {
         val bills = listOf(bill(1, 500_000, null), bill(2, 11_000_000, "Nhà"))
         val before = plan(listOf(income(30_000_000)), bills)
