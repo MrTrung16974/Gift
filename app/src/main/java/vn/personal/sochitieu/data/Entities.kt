@@ -64,6 +64,10 @@ data class MonthlyBillEntity(
     val endMonth: Int? = null,
     /** Nhóm trong kế hoạch tháng; null = theo danh mục, không có nữa thì là chi phí cố định riêng. */
     val planGroupId: Long? = null,
+    /** Mấy tháng đóng một lần: 1, 6 hoặc 12. [expectedAmount] là số tiền của cả lần đóng. */
+    @ColumnInfo(defaultValue = "1") val everyMonths: Int = 1,
+    /** Một tháng phải đóng, làm mốc tính các kỳ khác; chỉ dùng khi [everyMonths] > 1. */
+    val dueMonth: Int? = null,
 )
 
 /** Một khoản khi chia tiền thu vào hàng tháng: số tiền cố định, hoặc tỷ lệ của phần còn lại. */

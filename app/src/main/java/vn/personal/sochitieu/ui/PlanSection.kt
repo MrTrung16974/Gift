@@ -61,7 +61,10 @@ fun PlanHero(plan: MonthPlan, needsReview: Int) = HeroBannerCard {
         HeroRow("Thu vào", plan.income, "+", Color(0xFF6EE7B7))
         HeroRow("Chi phí cố định", plan.fixedCost, "−", Color.White, "Đã đóng ${displayVnd(plan.fixedPaid, hidden)}")
         HeroRow("Đã chi và để dành", plan.flexibleUsed, "−", Color.White)
-        if (plan.flexibleDue > 0) HeroRow("Định kỳ sắp phải đóng", plan.flexibleDue, "−", Color.White)
+        if (plan.flexibleDue > 0) HeroRow(
+            "Định kỳ sắp phải đóng", plan.flexibleDue, "−", Color.White,
+            if (plan.flexibleSetAside > 0) "Gồm ${displayVnd(plan.flexibleSetAside, hidden)} để ra cho kỳ 6 tháng, 1 năm" else null,
+        )
         if (needsReview > 0) {
             Text("Có $needsReview giao dịch chưa xác nhận, chưa tính vào đây.", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFDE68A))
         }
@@ -105,7 +108,11 @@ fun PlanCard(plan: MonthPlan, onEdit: () -> Unit) = GlassCard {
     val (shown, idle) = plan.lines.partition { it.isFixed || it.group.percent > 0 || it.used > 0 || it.due > 0 }
     shown.forEach { PlanRow(it, plan) }
     if (plan.otherBills > 0) {
-        SimpleRow("Định kỳ khác (cố định)", percentText(plan.percentOfIncome(plan.otherBills)), plan.otherBills, "Đã đóng ${displayVnd(plan.otherBillsPaid, hidden)} · bấm Sửa để xếp vào khoản")
+        SimpleRow("Định kỳ khác (cố định)", percentText(plan.percentOfIncome(plan.otherBills)), plan.otherBills, listOfNotNull(
+            "Đã đóng ${displayVnd(plan.otherBillsPaid, hidden)}",
+            if (plan.otherSetAside > 0) "để ra ${displayVnd(plan.otherSetAside, hidden)}" else null,
+            "bấm Sửa để xếp vào khoản",
+        ).joinToString(" · "))
     }
     if (plan.unassigned > 0) {
         SimpleRow("Chưa xếp vào khoản nào", percentText(plan.percentOfIncome(plan.unassigned)), plan.unassigned, "Chọn mục cho giao dịch ở phần bên dưới để vào đúng khoản", palette.warning)
@@ -151,7 +158,8 @@ private fun PlanRow(line: PlanLine, plan: MonthPlan) {
         Text(
             listOfNotNull(
                 "${if (line.group.isSavings) "Đã để dành" else "Đã dùng"} ${displayVnd(line.used, hidden)}",
-                if (line.due > 0) "sắp đóng ${displayVnd(line.due, hidden)}" else null,
+                if (line.due > line.setAside) "sắp đóng ${displayVnd(line.due - line.setAside, hidden)}" else null,
+                if (line.setAside > 0) "để ra ${displayVnd(line.setAside, hidden)} cho kỳ sau" else null,
                 when {
                     line.remaining > 0 -> "còn ${displayVnd(line.remaining, hidden)}"
                     line.remaining < 0 -> "${if (over) "vượt" else "hơn dự định"} ${displayVnd(-line.remaining, hidden)}"

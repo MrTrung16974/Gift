@@ -28,6 +28,8 @@ App sẽ phát hiện và báo. Có hai cách xử lý:
 
 Mỗi khoản có số tiền dự kiến, ngày đến hạn và từ khóa. Khoản chi có từ khóa khớp được tự gắn vào khoản đó, cho tháng
 chưa đóng có hạn gần nhất (sớm tối đa 10 ngày, trễ tối đa 20 ngày); sai thì sửa trong chi tiết giao dịch.
+Khoản đóng theo 6 tháng hoặc 1 năm (`everyMonths`, mốc `dueMonth`) hiện mọi tháng với phần cần để ra (số tiền chia đều), kế hoạch tháng
+trừ phần đó; tháng đóng chỉ tính phần còn thiếu. Loại này được nhắc trước hạn nhưng không báo quá hạn.
 Lời nhắc quá hạn và sắp đến hạn (3 ngày) nằm trong thông báo báo cáo hàng ngày.
 
 ## Khi ngân hàng không gửi thông báo

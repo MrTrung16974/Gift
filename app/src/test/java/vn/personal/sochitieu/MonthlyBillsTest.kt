@@ -70,6 +70,33 @@ class MonthlyBillsTest {
         assertEquals(listOf(dec - 1, dec + 1), due.map { it.month }) // Tháng 11 chưa đóng, tháng 1 sắp đến hạn.
     }
 
+    private val insurance = MonthlyBillEntity(1, "Bảo hiểm", 12_000_000, 10, startMonth = dec - 8, everyMonths = 12, dueMonth = dec + 3)
+
+    @Test fun yearlyBillIsSetAsideEveryMonthAndNeverOverdue() {
+        fun status(month: Int, today: String, vararg t: vn.personal.sochitieu.data.TransactionEntity) =
+            MonthlyBills.statuses(listOf(insurance), month, t.toList(), day(today), ZONE).single()
+        val now = status(dec, "2026-12-24")
+        assertEquals(listOf(BillState.SETTING_ASIDE, 1_000_000L, 9_000_000L, dec + 3), listOf(now.state, now.setAside, now.saved, now.month))
+        assertTrue(!now.isOpen)
+        assertEquals(12_000_000L, status(dec + 3, "2027-03-01").saved)
+        assertEquals(BillState.DUE_SOON, status(dec + 3, "2027-03-08").state)
+        assertEquals("quá ngày vẫn không báo muộn", BillState.UPCOMING, status(dec + 3, "2027-03-25").state)
+        listOf("2026-12-24", "2027-03-25", "2027-04-05").forEach {
+            assertTrue(it, MonthlyBills.needingAttention(listOf(insurance), emptyList(), day(it)).isEmpty())
+        }
+        val early = tx(1, amount = 12_000_000, time = at("2026-12-20T10:00:00")).copy(billId = 1, billMonth = dec + 3)
+        assertEquals("đóng sớm thì thôi để dành", listOf(1_000_000L, 0L, 0L, 1_000_000L), listOf(dec - 1, dec, dec + 1, dec + 4).map { status(it, "2026-12-24", early).setAside })
+        assertTrue("ngừng trước kỳ tới", MonthlyBills.statuses(listOf(insurance.copy(endMonth = dec + 1)), dec, emptyList(), day("2026-12-24"), ZONE).isEmpty())
+    }
+
+    @Test fun periodicPaymentGoesToTheNearestDueMonth() {
+        val half = insurance.copy(everyMonths = 6)
+        assertEquals(dec + 3, MonthlyBills.monthFor(half, day("2027-02-01"), emptySet()))
+        assertEquals("trễ hai tháng", dec + 3, MonthlyBills.monthFor(half, day("2027-05-05"), emptySet()))
+        assertEquals("đóng làm hai lần", dec + 3, MonthlyBills.monthFor(half, day("2027-03-12"), setOf(dec + 3)))
+        assertEquals(listOf(dec + 3, dec + 3, dec + 9), listOf(dec, dec + 3, dec + 4).map { MonthlyBills.nextDue(half, it) })
+    }
+
     @Test fun splitSeparatesBillsFromOtherSpending() = assertEquals(
         SpendingSplit(5_000_000, 73_300),
         MonthlyBills.split(listOf(pay(1, dec), pay(2, dec, review = true), tx(3, amount = 70_000), pay(4, dec, type = TxType.TRANSFER).copy(feeAmount = 3_300))),

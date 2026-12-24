@@ -55,7 +55,7 @@ object ReportWorkbook {
     private fun planSheet(plan: MonthPlan): Xlsx.Sheet {
         fun percent(amount: Long): Cell? = plan.percentOfIncome(amount)?.let { Percent(it) }
         val rows = buildList<List<Cell?>> {
-            add(listOf("Tháng ${plan.month.monthValue}/${plan.month.year}", "Tỷ lệ", "Được chia", "Đã dùng", "Sắp phải đóng", "Còn lại").map { Text(it, bold = true) })
+            add(listOf("Tháng ${plan.month.monthValue}/${plan.month.year}", "Tỷ lệ", "Được chia", "Đã dùng", "Sắp đóng, để dành", "Còn lại").map { Text(it, bold = true) })
             add(listOf(Text("Thu nhập", bold = true), percent(plan.income), Money(plan.income, bold = true)))
             plan.lines.forEach {
                 add(listOf(Text(it.group.name), percent(it.planned), Money(it.planned), Money(it.used), Money(it.due), Money(it.remaining)))

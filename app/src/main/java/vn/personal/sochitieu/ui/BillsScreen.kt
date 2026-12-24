@@ -67,6 +67,7 @@ import vn.personal.sochitieu.domain.BillState
 import vn.personal.sochitieu.domain.BillStatus
 import vn.personal.sochitieu.domain.MonthlyBills
 import vn.personal.sochitieu.domain.displayVnd
+import vn.personal.sochitieu.domain.formatVnd
 import vn.personal.sochitieu.domain.monthOf
 import vn.personal.sochitieu.domain.monthText
 import vn.personal.sochitieu.domain.toIndex
@@ -91,6 +92,9 @@ fun BillsScreen(modifier: Modifier) {
 
     val list = remember(bills, txs, month, today) { MonthlyBills.statuses(bills, month, txs, today) }
     val open = list.filter { it.isOpen }
+    // Khoản theo kỳ dài chưa đến tháng đóng: vẫn hiện, nhưng không nằm trong số phải đóng tháng này.
+    val payable = list.filter { it.state != BillState.SETTING_ASIDE }
+    val setAsideTotal = list.sumOf { it.setAside }
     val paidCount = list.count { it.state == BillState.PAID }
 
     Box(modifier.fillMaxSize()) {
@@ -145,7 +149,7 @@ fun BillsScreen(modifier: Modifier) {
 
             if (list.isNotEmpty()) {
                 val ratio by animateFloatAsState(
-                    targetValue = paidCount.toFloat() / list.size.coerceAtLeast(1),
+                    targetValue = if (payable.isEmpty()) 1f else paidCount.toFloat() / payable.size,
                     animationSpec = tween(700, easing = FastOutSlowInEasing),
                     label = "bills_ring",
                 )
@@ -166,7 +170,7 @@ fun BillsScreen(modifier: Modifier) {
                                 drawArc(Color.White, -90f, 360f * ratio, false, style = stroke)
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("$paidCount/${list.size}", style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
+                                Text("$paidCount/${payable.size}", style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
                                 Text("đã đóng", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.82f))
                             }
                         }
@@ -184,11 +188,19 @@ fun BillsScreen(modifier: Modifier) {
                                 color = Color.White.copy(alpha = 0.16f),
                             ) {
                                 Text(
-                                    if (open.isEmpty()) "✓ Hoàn thành tất cả tháng này"
+                                    if (payable.isEmpty()) "Tháng này không có khoản phải đóng"
+                                    else if (open.isEmpty()) "✓ Hoàn thành tất cả tháng này"
                                     else "Đã đóng: ${displayVnd(paidTotal, hidden)}",
                                     Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color.White,
+                                )
+                            }
+                            if (setAsideTotal > 0) {
+                                Text(
+                                    "Để dành tháng này: ${displayVnd(setAsideTotal, hidden)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.85f),
                                 )
                             }
                         }
@@ -296,7 +308,14 @@ private fun BillStatusCard(
         BillState.REVIEW -> Triple(palette.transfer, palette.transferContainer, "Cần xác nhận ở Sổ chi")
         BillState.OVERDUE -> Triple(palette.critical, palette.criticalContainer, "Quá hạn · $dueText")
         BillState.DUE_SOON -> Triple(palette.warning, palette.warningContainer, "Sắp hạn · $dueText")
-        BillState.UPCOMING -> Triple(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer, dueText.replaceFirstChar { it.uppercase() })
+        BillState.UPCOMING -> Triple(
+            MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer,
+            if (status.due < today) "Kỳ này chưa đóng" else dueText.replaceFirstChar { it.uppercase() },
+        )
+        BillState.SETTING_ASIDE -> Triple(
+            palette.transfer, palette.transferContainer,
+            if (status.setAside > 0) "Để dành · đóng tháng ${monthText(status.month)}" else "✓ Đã đóng kỳ ${monthText(status.month)}",
+        )
     }
     val ym = monthOf(status.month)
 
@@ -340,11 +359,18 @@ private fun BillStatusCard(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(status.bill.name, style = MaterialTheme.typography.titleMedium)
                     StatusPill(statusLabel, accent, background = badgeBg)
+                    if (status.setAside > 0) {
+                        Hint("Đã để ra ${displayVnd(status.saved, hidden)} / ${displayVnd(status.bill.expectedAmount, hidden)}")
+                    }
                 }
 
                 Column(horizontalAlignment = Alignment.End) {
                     AmountText(
-                        amount = if (status.state == BillState.PAID) status.paid else status.bill.expectedAmount,
+                        amount = when (status.state) {
+                            BillState.PAID -> status.paid
+                            BillState.SETTING_ASIDE -> status.setAside
+                            else -> status.bill.expectedAmount
+                        },
                         prefix = if (status.state == BillState.PAID) "" else "~",
                         style = MaterialTheme.typography.titleSmall,
                         color = if (status.state == BillState.PAID) palette.income else MaterialTheme.colorScheme.onSurface,
@@ -353,6 +379,7 @@ private fun BillStatusCard(
                     if (status.state == BillState.PAID && status.paid != status.bill.expectedAmount) {
                         Hint("Dự kiến ${displayVnd(status.bill.expectedAmount, hidden)}")
                     }
+                    if (status.state == BillState.SETTING_ASIDE) Hint("tháng này")
                 }
             }
 
@@ -433,6 +460,7 @@ private fun BillEditorSheet(
     val isNew = initial.id == 0L
     var bill by remember(initial) { mutableStateOf(initial) }
     var amountDigits by remember(initial) { mutableStateOf(if (initial.expectedAmount == 0L) "" else initial.expectedAmount.toString()) }
+    val periodic = MonthlyBills.isPeriodic(bill)
     var confirmDelete by remember { mutableStateOf(false) }
 
     if (confirmDelete) {
@@ -458,7 +486,7 @@ private fun BillEditorSheet(
                 .padding(horizontal = 20.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(if (isNew) "Thêm khoản hàng tháng" else "Sửa khoản hàng tháng", style = MaterialTheme.typography.headlineSmall)
+            Text(if (isNew) "Thêm khoản định kỳ" else "Sửa khoản định kỳ", style = MaterialTheme.typography.headlineSmall)
 
             OutlinedTextField(
                 value = bill.name,
@@ -473,8 +501,15 @@ private fun BillEditorSheet(
                 ),
             )
 
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Đóng theo", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Choices(listOf(1, 6, 12), bill.everyMonths, { if (it == 1) "Hàng tháng" else if (it == 12) "1 năm" else "$it tháng" }) {
+                    bill = bill.copy(everyMonths = it, dueMonth = if (it == 1) null else bill.dueMonth ?: maxOf(viewedMonth, bill.startMonth))
+                }
+            }
+
             MoneyInputField(
-                label = "Số tiền dự kiến",
+                label = if (periodic) "Số tiền mỗi lần đóng" else "Số tiền dự kiến",
                 digits = amountDigits,
                 onDigitsChange = {
                     amountDigits = it
@@ -483,13 +518,28 @@ private fun BillEditorSheet(
                 presets = listOf("200k" to 200_000L, "500k" to 500_000L, "1 tr" to 1_000_000L, "3 tr" to 3_000_000L, "5 tr" to 5_000_000L),
             )
 
+            if (periodic) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Lần đóng tới", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val from = maxOf(viewedMonth, bill.startMonth)
+                    Choices(
+                        options = (from until from + bill.everyMonths).toList(),
+                        selected = MonthlyBills.nextDue(bill.copy(endMonth = null), from),
+                        label = { "Tháng ${monthText(it!!)}" },
+                    ) { bill = bill.copy(dueMonth = it) }
+                    if (bill.expectedAmount > 0) {
+                        Hint("Mỗi tháng để ra ${formatVnd(MonthlyBills.monthlyShare(bill))}. Bắt đầu giữa kỳ thì tháng đóng phải bù phần còn thiếu.")
+                    }
+                }
+            }
+
             OutlinedTextField(
                 value = if (bill.dueDay == 0) "" else bill.dueDay.toString(),
                 onValueChange = { bill = bill.copy(dueDay = digitsOnly(it).take(2).toIntOrNull() ?: 0) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
-                label = { Text("Ngày đến hạn mỗi tháng (1 – 31)") },
+                label = { Text(if (periodic) "Ngày đến hạn trong tháng đóng (1 – 31)" else "Ngày đến hạn mỗi tháng (1 – 31)") },
                 isError = bill.dueDay > 31,
                 supportingText = { Text("Tháng ngắn hơn sẽ tự lấy ngày cuối tháng.") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),

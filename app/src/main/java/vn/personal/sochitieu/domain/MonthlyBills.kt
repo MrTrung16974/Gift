@@ -4,6 +4,7 @@ import vn.personal.sochitieu.data.MonthlyBillEntity
 import vn.personal.sochitieu.data.TransactionEntity
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 
@@ -12,17 +13,23 @@ fun YearMonth.toIndex(): Int = year * 12 + monthValue - 1
 fun monthOf(index: Int): YearMonth = YearMonth.of(index / 12, index % 12 + 1)
 fun monthText(index: Int): String = monthOf(index).let { "${it.monthValue}/${it.year}" }
 
-enum class BillState { PAID, REVIEW, OVERDUE, DUE_SOON, UPCOMING }
+/** SETTING_ASIDE: khoản đóng theo 6 tháng hoặc năm, tháng này chưa phải đóng mà chỉ để ra một phần. */
+enum class BillState { PAID, REVIEW, OVERDUE, DUE_SOON, UPCOMING, SETTING_ASIDE }
 
 data class BillStatus(
     val bill: MonthlyBillEntity,
+    /** Tháng phải đóng; với khoản đang để dành thì là kỳ sắp tới, không phải tháng đang xem. */
     val month: Int,
     val due: LocalDate,
     val state: BillState,
     /** Số đã đóng cho tháng này, chỉ gồm giao dịch đã xác nhận. */
     val paid: Long,
+    /** Khoản đóng theo kỳ dài: phần cần để ra trong tháng đang xem, 0 nếu kỳ này đã đóng. */
+    val setAside: Long = 0,
+    /** Tổng đã để ra cho kỳ này, tính đến hết tháng đang xem. */
+    val saved: Long = 0,
 ) {
-    val isOpen get() = state != BillState.PAID && state != BillState.REVIEW
+    val isOpen get() = state != BillState.PAID && state != BillState.REVIEW && state != BillState.SETTING_ASIDE
 }
 
 /** Chi trong một khoảng thời gian, tách khoản phải đóng hàng tháng với phần còn lại. */
@@ -38,6 +45,43 @@ object MonthlyBills {
         monthOf(month).let { it.atDay(bill.dueDay.coerceIn(1, it.lengthOfMonth())) }
 
     fun isActive(bill: MonthlyBillEntity, month: Int) = month >= bill.startMonth && (bill.endMonth == null || month <= bill.endMonth)
+
+    fun isPeriodic(bill: MonthlyBillEntity) = bill.everyMonths > 1
+
+    /** Tháng phải đóng đầu tiên kể từ [month]; null nếu khoản này ngừng trước đó. */
+    fun nextDue(bill: MonthlyBillEntity, month: Int): Int? {
+        val due = if (isPeriodic(bill)) month + Math.floorMod((bill.dueMonth ?: bill.startMonth) - month, bill.everyMonths) else month
+        return due.takeIf { bill.endMonth == null || it <= bill.endMonth }
+    }
+
+    fun monthlyShare(bill: MonthlyBillEntity): Long = bill.expectedAmount / bill.everyMonths.coerceAtLeast(1)
+
+    /** Tổng đã để ra trước tháng [month] cho kỳ đóng vào tháng [due]. Qua tháng đóng thì coi như đã để đủ. */
+    fun savedBefore(bill: MonthlyBillEntity, due: Int, month: Int): Long {
+        if (month > due) return bill.expectedAmount
+        val first = maxOf(bill.startMonth, due - bill.everyMonths + 1)
+        return monthlyShare(bill) * (month - first).coerceAtLeast(0)
+    }
+
+    /**
+     * Phần cần để ra trong tháng [month] cho khoản đóng theo kỳ dài. Tháng phải đóng lấy hết phần còn thiếu,
+     * nên bắt đầu theo dõi giữa kỳ thì tháng đó nặng hơn.
+     */
+    fun setAside(bill: MonthlyBillEntity, month: Int, txs: List<TransactionEntity>, zone: ZoneId): Long {
+        if (!isPeriodic(bill) || !isActive(bill, month)) return 0
+        val due = nextDue(bill, month) ?: return 0
+        val paid = txs.any { it.billId == bill.id && isPayment(it) && !it.needsReview && dueOf(bill, it) == due && monthOfTx(it, zone) <= month }
+        return when {
+            paid -> 0
+            month == due -> bill.expectedAmount - savedBefore(bill, due, month)
+            else -> monthlyShare(bill)
+        }
+    }
+
+    /** Lần đóng này thuộc kỳ nào. */
+    fun dueOf(bill: MonthlyBillEntity, tx: TransactionEntity): Int? = tx.billMonth?.let { nextDue(bill, it) ?: it }
+
+    fun monthOfTx(tx: TransactionEntity, zone: ZoneId) = YearMonth.from(tx.occurredAt.toLocalDate(zone)).toIndex()
 
     /** Giao dịch có thực sự là một lần đóng: chuyển nội bộ giữ billId nhưng không được tính. */
     fun isPayment(tx: TransactionEntity) = tx.billId != null && tx.direction == Direction.OUT && (tx.type == TxType.EXPENSE || tx.type == TxType.SAVING)
@@ -60,6 +104,12 @@ object MonthlyBills {
      */
     fun monthFor(bill: MonthlyBillEntity, paidOn: LocalDate, paidMonths: Set<Int>): Int? {
         val current = YearMonth.from(paidOn).toIndex()
+        if (isPeriodic(bill)) {
+            // Kỳ dài thì đóng sớm hay trễ vài tháng vẫn rõ là kỳ nào: lấy hạn gần nhất.
+            val next = current + Math.floorMod((bill.dueMonth ?: bill.startMonth) - current, bill.everyMonths)
+            return listOf(next - bill.everyMonths, next).filter { isActive(bill, it) }
+                .minByOrNull { abs(ChronoUnit.DAYS.between(dueDate(bill, it), paidOn)) }
+        }
         return (current - 1..current + 1)
             .filter { isActive(bill, it) && it !in paidMonths }
             .map { it to ChronoUnit.DAYS.between(dueDate(bill, it), paidOn) }
@@ -68,22 +118,30 @@ object MonthlyBills {
             ?: current.takeIf { isActive(bill, it) }
     }
 
-    fun status(bill: MonthlyBillEntity, month: Int, txs: List<TransactionEntity>, today: LocalDate): BillStatus {
+    fun status(
+        bill: MonthlyBillEntity, month: Int, txs: List<TransactionEntity>, today: LocalDate, zone: ZoneId = ZoneId.systemDefault(),
+    ): BillStatus {
+        val periodic = isPeriodic(bill)
+        val setAside = setAside(bill, month, txs, zone)
+        val target = nextDue(bill, month) ?: month
+        val saved = if (periodic) savedBefore(bill, target, month) + setAside else 0
+        if (target != month) return BillStatus(bill, target, dueDate(bill, target), BillState.SETTING_ASIDE, 0, setAside, saved)
         val payments = txs.filter { it.billId == bill.id && it.billMonth == month && isPayment(it) }
         val due = dueDate(bill, month)
         val state = when {
             payments.any { !it.needsReview } -> BillState.PAID
             payments.isNotEmpty() -> BillState.REVIEW
-            due < today -> BillState.OVERDUE
+            // Khoản theo kỳ dài không báo đóng muộn.
+            due < today -> if (periodic) BillState.UPCOMING else BillState.OVERDUE
             due <= today.plusDays(SOON_DAYS) -> BillState.DUE_SOON
             else -> BillState.UPCOMING
         }
-        return BillStatus(bill, month, due, state, payments.sumOf(BudgetCalculator::spentOf))
+        return BillStatus(bill, month, due, state, payments.sumOf(BudgetCalculator::spentOf), setAside, saved)
     }
 
-    /** Các khoản của một tháng, theo ngày đến hạn. */
-    fun statuses(bills: List<MonthlyBillEntity>, month: Int, txs: List<TransactionEntity>, today: LocalDate): List<BillStatus> =
-        bills.filter { isActive(it, month) }.map { status(it, month, txs, today) }.sortedBy { it.due }
+    /** Các khoản của một tháng, theo ngày đến hạn; gồm cả khoản theo kỳ dài đang để dành. */
+    fun statuses(bills: List<MonthlyBillEntity>, month: Int, txs: List<TransactionEntity>, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<BillStatus> =
+        bills.filter { isActive(it, month) && nextDue(it, month) != null }.map { status(it, month, txs, today, zone) }.sortedBy { it.due }
 
     /** Khoản quá hạn hoặc sắp đến hạn quanh hôm nay, kể cả hạn vắt qua đầu hay cuối tháng. */
     fun needingAttention(bills: List<MonthlyBillEntity>, txs: List<TransactionEntity>, today: LocalDate): List<BillStatus> {

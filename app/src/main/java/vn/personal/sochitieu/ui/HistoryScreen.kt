@@ -989,7 +989,7 @@ private fun TransactionDetailSheet(
                     HorizontalDivider(color = palette.subtleDivider)
                     Spacer(Modifier.height(14.dp))
 
-                    Text("Khoản định kỳ hàng tháng", style = MaterialTheme.typography.titleSmall)
+                    Text("Khoản định kỳ", style = MaterialTheme.typography.titleSmall)
                     Spacer(Modifier.height(6.dp))
                     if (bills.isEmpty()) {
                         Hint("Thêm các khoản cố định (tiền nhà, điện, mạng…) ở mục Định kỳ để gắn giao dịch này.")
@@ -1011,8 +1011,8 @@ private fun TransactionDetailSheet(
                             ) {
                                 Text("Đóng cho tháng ${monthText(month)}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                 Row {
-                                    TextButton({ scope.launch { c.ledger.setBill(tx.id, bill, month - 1) } }) { Text("‹ Trước") }
-                                    TextButton({ scope.launch { c.ledger.setBill(tx.id, bill, month + 1) } }) { Text("Sau ›") }
+                                    TextButton({ scope.launch { c.ledger.setBill(tx.id, bill, month - bill.everyMonths) } }) { Text("‹ Trước") }
+                                    TextButton({ scope.launch { c.ledger.setBill(tx.id, bill, month + bill.everyMonths) } }) { Text("Sau ›") }
                                 }
                             }
                         }

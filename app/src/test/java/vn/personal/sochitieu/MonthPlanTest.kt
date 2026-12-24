@@ -88,6 +88,30 @@ class MonthPlanTest {
         assertEquals("tháng đã qua không giữ chỗ khoản chưa đóng", 10_000_000L, plan(listOf(income(30_000_000)), bills, on = LocalDate.of(2027, 1, 5)).fixedCost)
     }
 
+    @Test fun yearlyBillCostsTheSameEveryMonth() {
+        val m = month.toIndex()
+        for ((amount, group) in listOf(12_000_000L to null, 10_000_000L to "Giải trí cố định")) {
+            val yearly = bill(1, amount, group).copy(startMonth = m - 11, everyMonths = 12, dueMonth = m)
+            fun cost(of: YearMonth, vararg t: vn.personal.sochitieu.data.TransactionEntity): Long {
+                val rows = t.toList()
+                return plan(rows, of = of).left - plan(rows, listOf(yearly), of).left
+            }
+            fun paid(time: String) = tx(1, amount = amount, time = at(time)).copy(billId = 1, billMonth = m)
+            val months = (11 downTo 0).map { month.minusMonths(it.toLong()) }
+            assertEquals("chưa đóng", amount, months.sumOf { cost(it) })
+            // Bỏ khoản định kỳ thì giao dịch được tính trọn, nên so thẳng số còn lại.
+            for (time in listOf("2026-12-20T10:00:00", "2026-10-20T10:00:00", "2027-01-05T10:00:00")) {
+                val row = paid(time)
+                val left = (months + month.plusMonths(1)).map { MonthPlan.build(it, listOf(row), groups, listOf(food, loose), listOf(yearly), today, ZONE).left }
+                val base = -10_000_000L // Tiền nhà cố định.
+                val next = amount / 12 // Tháng 1 đã sang kỳ mới.
+                assertEquals(time, amount + next, left.sumOf { base - it })
+            }
+        }
+        val yearly = bill(1, 12_000_000, null).copy(startMonth = m - 2, everyMonths = 12, dueMonth = m)
+        assertEquals("theo dõi từ giữa kỳ: tháng đóng bù phần thiếu", 10_000_000L, plan(listOf(tx(1, amount = 12_000_000).copy(billId = 1, billMonth = m)), listOf(yearly)).otherBills)
+    }
+
     @Test fun withdrawingOldSavingsIsNotNegativeSpending() {
         val p = plan(listOf(income(20_000_000), tx(1, direction = Direction.IN, amount = 3_000_000, type = TxType.SAVING)))
         assertEquals(0L, p.line("Tiết kiệm").used)
