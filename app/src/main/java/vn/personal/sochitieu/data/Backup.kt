@@ -32,11 +32,13 @@ data class BackupData(
     val balanceChecks: List<BalanceCheckEntity> = emptyList(),
     /** Có từ phiên bản 7. */
     val planGroups: List<PlanGroupEntity> = emptyList(),
+    /** Có từ phiên bản 9: sổ trong file đã phân loại theo cách nào; 0 thì phân loại lại sau khi khôi phục. */
+    val reclassifiedVersion: Int = 0,
 ) {
-    companion object { const val VERSION = 8 }
+    companion object { const val VERSION = 9 }
 }
 
-class Backup(private val context: Context, private val db: AppDatabase, private val receipts: ReceiptStore) {
+class Backup(private val context: Context, private val db: AppDatabase, private val receipts: ReceiptStore, private val settings: Settings) {
     private val json = Json { encodeDefaults = true }
     private val dao get() = db.dao()
 
@@ -47,7 +49,7 @@ class Backup(private val context: Context, private val db: AppDatabase, private 
                     transactions = dao.transactions(), rejectedPairs = dao.rejectedPairs(), ownAccounts = dao.ownAccounts(),
                     categories = dao.categories(), rules = dao.rules(), budgets = dao.budgets(),
                     receipts = dao.receipts(), sources = dao.sources(), bills = dao.bills(), balanceChecks = dao.balanceChecks(),
-                    planGroups = dao.planGroups(),
+                    planGroups = dao.planGroups(), reclassifiedVersion = settings.reclassifiedVersion,
                 )
             }
             ZipOutputStream(zip.outputStream()).use { out ->
@@ -86,6 +88,7 @@ class Backup(private val context: Context, private val db: AppDatabase, private 
                         }
                     }
                 db.withTransaction { replaceAll(data) }
+                settings.reclassifiedVersion = data.reclassifiedVersion
                 val keep = data.receipts.map { it.fileName }.toSet()
                 receipts.dir.listFiles()?.filter { it.name !in keep }?.forEach { it.delete() }
             }

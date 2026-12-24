@@ -653,5 +653,5 @@ class Ledger(
         }
     }
 
-    private companion object { const val RECLASSIFY_VERSION = 2 }
+    private companion object { const val RECLASSIFY_VERSION = 3 }
 }

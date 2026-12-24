@@ -1,11 +1,19 @@
 package vn.personal.sochitieu.domain
 
 import vn.personal.sochitieu.data.TransactionEntity
+import java.text.Normalizer
 
 /** Tiền gửi và rút tiết kiệm: vẫn là tiền của mình, nên không phải thu, không phải chi và không tính vào hạn mức. */
 object Savings {
     private val DEPOSIT = Regex("""\b(?:TIET KIEM|TICH KIEM|TIETKIEM|MO TIEN GUI|TIEN GUI (?:(?:CO )?KY HAN|ONLINE|SO|TICH LUY)|TAT TOAN (?:SO|TIEN GUI))\b""")
-    private val INTEREST = Regex("""\bLAI\b""")
+
+    /** Tiền vào từ sổ, ngân hàng không ghi chữ "tiết kiệm". Chỉ dùng cho chiều vào: chiều ra có thể là trả nợ. */
+    private val RETURNED = Regex("""\b(?:RUT|GOC(?: VA LAI)?|TAT TOAN) (?:TIEN GUI|TICH LUY)\b|\bTAT TOAN (?:TK|STK|TAI KHOAN)\b(?! (?:VAY|NO|THE|TIN DUNG|THAU CHI)\b)""")
+
+    /** Tiền lãi, không phải "lãi suất" hay "chuyển lại". */
+    private val INTEREST = Regex("""(?<!\b(?:CHUYEN|GUI|NAP|HOAN) )\bLAI\b(?! SUAT\b)""")
+    private val AGAIN = Regex("""(?<!\p{L})lại(?!\p{L})""", RegexOption.IGNORE_CASE)
+    private val OPENED = Regex("""\bMO (?:SO|TIEN GUI|TK|TAI KHOAN)\b""")
     private val PRINCIPAL = Regex("""\b(?:GOC|TAT TOAN|RUT)\b""")
 
     private val OPENING = Regex("""\bMO (?:SO|TIEN GUI|TK|TAI KHOAN)\b|(?<!TIEN )\bGUI (?:THEM |TIEN )?(?:TIET|TICH|GOP|VAO)\b""")
@@ -24,9 +32,13 @@ object Savings {
 
     fun matches(direction: Direction, content: String): Boolean {
         val text = content.foldVietnamese()
+        if (direction == Direction.OUT) return DEPOSIT.containsMatchIn(text)
+        if (RETURNED.containsMatchIn(text)) return true
         if (!DEPOSIT.containsMatchIn(text)) return false
-        // Tiền lãi là thu nhập thật; chỉ khi trả cả gốc mới là rút tiết kiệm.
-        return direction == Direction.OUT || !INTEREST.containsMatchIn(text) || PRINCIPAL.containsMatchIn(text)
+        // Tiền lãi là thu nhập thật; chỉ khi trả cả gốc (hoặc đang mở sổ) mới là tiền tiết kiệm.
+        // Bỏ dấu thì "lại" cũng thành "LAI", nên bỏ chữ đó trước.
+        val unambiguous = Normalizer.normalize(content, Normalizer.Form.NFC).replace(AGAIN, " ").foldVietnamese()
+        return !INTEREST.containsMatchIn(unambiguous) || PRINCIPAL.containsMatchIn(text) || OPENED.containsMatchIn(text)
     }
 
     fun typeOf(direction: Direction, content: String): TxType = if (matches(direction, content)) TxType.SAVING else direction.defaultType()

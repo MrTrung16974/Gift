@@ -25,7 +25,7 @@ class AppContainer(context: Context) {
     val alerts by lazy { AlertManager(context, dao) }
     val asker by lazy { CategoryAsker(context, dao) }
     val ledger by lazy { Ledger(context, db, settings, alerts, asker, receipts, scope) }
-    val backup by lazy { Backup(context, db, receipts) }
+    val backup by lazy { Backup(context, db, receipts, settings) }
 }
 
 class App : Application() {

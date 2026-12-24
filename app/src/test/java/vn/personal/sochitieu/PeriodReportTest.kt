@@ -106,6 +106,20 @@ class PeriodReportTest {
         assertEquals(TxType.EXPENSE, type(Direction.OUT, "tien gui xe"))
     }
 
+    @Test fun savingsMoneyComingBackIsNeverIncome() {
+        fun type(s: String) = Savings.typeOf(Direction.IN, s)
+        val saving = listOf(
+            "Tiet kiem online, lai suat 5.2%", "Mo so tiet kiem tra lai cuoi ky", "Chuyển lại tiền tiết kiệm", "Chuyen lai tien tiet kiem",
+            "Rut tien gui AZ-123456789", "Tra goc tien gui 123456789", "Tat toan TK 123456789", "Tat toan tai khoan tich luy",
+        )
+        assertEquals("vẫn bị ghi là thu", emptyList<String>(), saving.filter { type(it) != TxType.SAVING })
+        val income = listOf(
+            "Tra lai tiet kiem, lai suat 5.2%", "Lai tien gui thang 12", "Trả lãi tiền gửi số 123", "Tat toan khoan vay", "Tat toan TK vay 123",
+            "Tien gui xe thang 12", "Luong thang 12",
+        )
+        assertEquals("thu thật bị bỏ sót", emptyList<String>(), income.filter { type(it) != TxType.INCOME })
+    }
+
     @Test fun mbReportsBothSidesOfADeposit() {
         val real = listOf("Mo tien gui so cuoi ky: AZ-123456789 cua Nguyen Van A", "Mo tien gui so: AZ-123456789 cua Nguyen Van A", "Mo tien gui so tich luy 123456789 cua Nguyen Van A")
         real.forEach {

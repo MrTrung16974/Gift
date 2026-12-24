@@ -893,7 +893,7 @@ private fun BackupPage() {
     restoreFrom?.let { uri ->
         SecretDialog("Khôi phục dữ liệu", "Toàn bộ dữ liệu hiện có trong app sẽ được thay thế bằng bản sao lưu.", min = 1, digits = false, repeat = false, onClose = { restoreFrom = null }) {
             restoreFrom = null
-            run("Đã khôi phục dữ liệu thành công.") { c.backup.restore(uri, it.toCharArray()); c.ledger.seedCategories(); c.alerts.evaluate() }
+            run("Đã khôi phục dữ liệu thành công.") { c.backup.restore(uri, it.toCharArray()); c.ledger.seedCategories(); c.ledger.reclassifyOnce(); c.alerts.evaluate() }
         }
     }
 }
