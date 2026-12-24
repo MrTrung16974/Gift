@@ -1,6 +1,7 @@
 package vn.personal.sochitieu.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +45,7 @@ import kotlinx.coroutines.launch
 import vn.personal.sochitieu.data.CategoryEntity
 import vn.personal.sochitieu.data.MonthlyBillEntity
 import vn.personal.sochitieu.data.PlanGroupEntity
+import vn.personal.sochitieu.domain.BudgetCalculator
 import vn.personal.sochitieu.domain.MonthPlan
 import vn.personal.sochitieu.domain.displayVnd
 
@@ -157,7 +159,13 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onEdit: () -> Unit) = Gl
                 if (line.due > 0) "Đang giữ ${money(line.due)} cho khoản định kỳ" else null,
                 if (savings && plan.fromExtra > 0) "Trong đó ${money(plan.fromExtra)} lấy từ thưởng, thu khác" else null,
             ).joinToString("\n").ifEmpty { null },
-            warn = over,
+            warn = over || line.level != BudgetCalculator.NONE,
+            alarm = when {
+                line.level == BudgetCalculator.NONE -> null
+                line.remaining < 0 -> "ĐÃ VƯỢT"
+                line.remaining == 0L -> "ĐÃ HẾT"
+                else -> "SẮP HẾT"
+            },
         )
     }
     if (plan.unassigned > 0) PlanRow(
@@ -173,21 +181,25 @@ private fun SectionTitle(title: String, detail: String) = Column(Modifier.paddin
 
 /** [total] bằng 0 thì không vẽ thanh. */
 @Composable
-private fun PlanRow(name: String, value: String, done: Long, total: Long, detail: String, note: String? = null, warn: Boolean = false) {
+private fun PlanRow(name: String, value: String, done: Long, total: Long, detail: String, note: String? = null, warn: Boolean = false, alarm: String? = null) {
     val palette = LocalPalette.current
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    val red = if (alarm != null) palette.alarm else palette.critical
+    val frame = if (alarm == null) Modifier.padding(vertical = 8.dp)
+    else Modifier.padding(vertical = 4.dp).clip(RoundedCornerShape(14.dp)).background(palette.criticalContainer).border(1.5.dp, red, RoundedCornerShape(14.dp)).padding(12.dp)
+    Column(Modifier.fillMaxWidth().then(frame), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            if (alarm != null) StatusPill(alarm, Color.White, background = palette.alarmFill)
             Text(
                 value, style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Bold,
-                color = if (warn) palette.critical else Color.Unspecified,
+                color = if (warn) red else Color.Unspecified,
             )
         }
         if (total > 0) Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)).background(palette.track)) {
             val fraction = (done.toFloat() / total).coerceIn(0f, 1f)
             if (fraction > 0f) Box(
                 Modifier.fillMaxWidth(fraction.coerceAtLeast(0.02f)).fillMaxHeight().clip(RoundedCornerShape(999.dp))
-                    .background(if (warn) palette.critical else MaterialTheme.colorScheme.primary),
+                    .background(if (warn) red else MaterialTheme.colorScheme.primary),
             )
         }
         listOfNotNull(detail, note).forEach {

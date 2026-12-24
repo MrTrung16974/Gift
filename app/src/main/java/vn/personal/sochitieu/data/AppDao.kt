@@ -22,6 +22,12 @@ interface AppDao {
     @Query("SELECT * FROM transactions ORDER BY id") suspend fun transactions(): List<TransactionEntity>
     @Query("SELECT * FROM transactions WHERE occurredAt >= :from AND occurredAt < :until")
     suspend fun transactionsBetween(from: Long, until: Long): List<TransactionEntity>
+    /** Đủ để tính hạn mức và kế hoạch của kỳ này: giao dịch trong kỳ, mọi lần đóng khoản định kỳ, mọi lần chọn tiền đem chia. */
+    @Query("SELECT * FROM transactions WHERE (occurredAt >= :from AND occurredAt < :until) OR billId IS NOT NULL OR inPlan IS NOT NULL")
+    suspend fun transactionsForAlerts(from: Long, until: Long): List<TransactionEntity>
+    @Query("SELECT * FROM transactions WHERE type = 'INCOME' AND repaysId IS NULL AND inPlan IS NULL") suspend fun unmarkedIncome(): List<TransactionEntity>
+    @Query("SELECT * FROM transactions WHERE categoryId IS NOT NULL AND categorySource = 'NONE' AND billId IS NULL") suspend fun unlabelledPicks(): List<TransactionEntity>
+    @Query("SELECT categoryId FROM transactions WHERE categoryId IS NOT NULL GROUP BY categoryId ORDER BY COUNT(*) DESC") suspend fun commonCategories(): List<Long>
     @Query("SELECT * FROM transactions WHERE fingerprint = :fingerprint") suspend fun byFingerprint(fingerprint: String): List<TransactionEntity>
     @Query("""SELECT * FROM transactions WHERE linkedTransactionId IS NULL AND amount = :amount
         AND direction = :direction AND bank != :notBank""")
@@ -84,6 +90,7 @@ interface AppDao {
     @Query("SELECT level FROM alert_state WHERE budgetId = :budgetId AND periodStart = :periodStart")
     suspend fun alertLevel(budgetId: Long, periodStart: Long): Int?
     @Upsert suspend fun upsert(state: AlertStateEntity)
+    @Query("DELETE FROM alert_state WHERE periodStart < :before") suspend fun deleteAlertStateBefore(before: Long)
     @Query("DELETE FROM alert_state WHERE budgetId = :budgetId") suspend fun deleteAlertState(budgetId: Long)
 
     // Khoản hàng tháng

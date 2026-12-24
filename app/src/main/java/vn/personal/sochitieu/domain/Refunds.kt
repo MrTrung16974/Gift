@@ -22,7 +22,7 @@ object Refunds {
     /** Các khoản chi có thể là gốc của [refund], gần nhất trước. */
     fun candidates(refund: TransactionEntity, all: List<TransactionEntity>): List<TransactionEntity> = all.filter {
         it.type == TxType.EXPENSE && it.bank == refund.bank && it.amount - it.reimbursed >= refund.amount &&
-            refund.occurredAt - it.occurredAt in -5 * MINUTE..45 * DAY
+            refund.occurredAt - it.occurredAt in -LOOK_AHEAD..LOOK_BACK
     }.sortedBy { abs(refund.occurredAt - it.occurredAt) }
 
     /** Khoản chi được hoàn: trùng mã giao dịch, hoặc trùng đúng số tiền trong 7 ngày. */
@@ -38,4 +38,8 @@ object Refunds {
 
     private const val MINUTE = 60_000L
     private const val DAY = 86_400_000L
+
+    /** Khoản gốc nằm trong khoảng này quanh lúc hoàn. */
+    const val LOOK_BACK = 45 * DAY
+    const val LOOK_AHEAD = 5 * MINUTE
 }

@@ -39,6 +39,8 @@ Lời nhắc quá hạn và sắp đến hạn (3 ngày) nằm trong thông báo
   Manifest gỡ các thành phần gửi số liệu của ML Kit.
 - **Báo cáo:** theo ngày, tuần (từ thứ Hai), tháng, năm hoặc khoảng tùy chọn; xuất Excel (`Xlsx.kt`, không dùng thư viện) hoặc CSV đúng kỳ đang xem.
 - **Chia tiền tháng** (`MonthPlan.kt`): thu vào, trừ khoản cố định (Nhà 10 triệu và khoản định kỳ chưa xếp nhóm), phần còn lại chia theo tỷ lệ tự quy về 100%. Danh mục và khoản định kỳ được xếp vào từng nhóm (`plan_groups`), sửa trong Báo cáo → Tháng → Sửa. Luôn tính chung mọi ngân hàng.
+- **Báo sắp hết** (`AlertManager.kt`): hạn mức và từng khoản chi theo tỷ lệ trong kế hoạch tháng hiện đỏ và gửi thông báo khi dùng đến 80% và 100% (`PlanLine.level`, gồm cả tiền giữ cho khoản định kỳ). Khoản cố định, tiết kiệm, đầu tư, quỹ và khoản nối mục tiêu không báo; chưa có lương thì chưa báo.
+- **Sổ lớn:** mọi màn hình dùng chung `AppContainer.transactions` (đọc cả sổ một lần). Việc chạy sau mỗi lần ghi (`Ledger.change`, `AlertManager`, `CategoryAsker`) chỉ được dùng truy vấn hẹp, không gọi `dao.transactions()`. Số tiền dài tự thu nhỏ trong `AmountText`, không bị cắt.
 - **Tiền đem chia** (`PlanIncome.kt`): kế hoạch tháng chỉ chia tiền lương, nhận theo nội dung; thưởng và thu khác vẫn là thu nhưng để riêng. Người dùng bật tắt từng khoản (`inPlan`), khoản cùng nội dung sau đó theo lựa chọn gần nhất.
 - **Hoàn tiền** (`Refunds.kt`): nơi giữ tiền trước rồi hoàn (Grab, MoMo) không tính vào thu lẫn chi. Khoản hoàn được gắn vào khoản đã trừ theo mã giao dịch chung, hoặc đúng số tiền trong 7 ngày ở cùng ngân hàng.
 - **Để dành vượt kế hoạch** được coi là lấy từ thưởng và thu khác trước (`MonthPlan.fromExtra`), nên không làm lương thành thiếu.

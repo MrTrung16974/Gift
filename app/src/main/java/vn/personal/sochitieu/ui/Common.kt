@@ -1,5 +1,9 @@
 package vn.personal.sochitieu.ui
 
+import vn.personal.sochitieu.data.TransactionEntity
+import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.foundation.text.TextAutoSize
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
@@ -83,6 +87,13 @@ fun rememberContainer(): AppContainer = LocalContext.current.container
 fun <T> observe(query: (AppDao) -> Flow<List<T>>): State<List<T>> {
     val c = rememberContainer()
     return remember { query(c.dao) }.collectAsStateWithLifecycle(emptyList())
+}
+
+/** Cả sổ, dùng chung giữa các màn hình; rỗng khi chưa nạp xong. */
+@Composable
+fun observeAllTransactions(): State<List<TransactionEntity>> {
+    val all = rememberContainer().transactions.collectAsStateWithLifecycle()
+    return remember(all) { derivedStateOf { all.value.orEmpty() } }
 }
 
 private val DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy")
@@ -186,8 +197,11 @@ fun AmountText(
     respectPrivacy: Boolean = true,
 ) {
     val hidden = respectPrivacy && LocalHideAmounts.current
+    val text = displayVnd(amount, hidden, prefix)
     Text(
-        text = displayVnd(amount, hidden, prefix),
+        text = text,
+        // Số dài thì thu nhỏ cho vừa chỗ: cắt bớt chữ số là hiện sai số tiền.
+        autoSize = if (text.length > 8 && style.fontSize.isSp) TextAutoSize.StepBased(minFontSize = minOf(7f, style.fontSize.value).sp, maxFontSize = style.fontSize, stepSize = 0.5.sp) else null,
         modifier = modifier,
         style = style.copy(fontFeatureSettings = "tnum"),
         color = color,
@@ -351,7 +365,14 @@ fun StatusPill(
             .padding(horizontal = 10.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, style = MaterialTheme.typography.labelMedium, color = color, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(
+            text,
+            style = MaterialTheme.typography.labelMedium,
+            color = color,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -383,6 +404,81 @@ fun SettingRow(
     }
 }
 
+/** Chip chọn chuẩn hóa đồng bộ với hệ Sapphire Glass (dùng cho Choices và FlowRow). */
+@Composable
+fun StyledFilterChip(
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        label = {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            )
+        },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+            containerColor = LocalPalette.current.cardSurface,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = LocalPalette.current.cardBorder,
+            selectedBorderColor = Color.Transparent,
+        ),
+    )
+}
+
+/** Màu viền chuẩn cho các ô nhập liệu trong toàn ứng dụng. */
+@Composable
+fun appTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = LocalPalette.current.cardBorder,
+)
+
+/** Thẻ thông báo/cảnh báo nhỏ có biểu tượng và màu ngữ nghĩa rõ ràng. */
+@Composable
+fun NoticeBanner(
+    icon: ImageVector,
+    tint: Color,
+    container: Color,
+    title: String,
+    detail: String? = null,
+    modifier: Modifier = Modifier,
+    action: (@Composable () -> Unit)? = null,
+) {
+    val palette = LocalPalette.current
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = container.copy(alpha = if (palette.isDark) 0.55f else 0.78f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.35f)),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconSquircle(icon = icon, tint = tint, size = 34.dp, iconSize = 17.dp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                    if (detail != null) {
+                        Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            action?.invoke()
+        }
+    }
+}
+
 @Composable
 fun <T> Choices(
     options: List<T>,
@@ -396,30 +492,10 @@ fun <T> Choices(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         options.forEach { option ->
-            val isSelected = option == selected
-            FilterChip(
-                selected = isSelected,
+            StyledFilterChip(
+                selected = option == selected,
+                label = label(option),
                 onClick = { onSelect(option) },
-                shape = RoundedCornerShape(14.dp),
-                label = {
-                    Text(
-                        label(option),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    )
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                    containerColor = LocalPalette.current.cardSurface,
-                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = isSelected,
-                    borderColor = LocalPalette.current.cardBorder,
-                    selectedBorderColor = Color.Transparent,
-                ),
             )
         }
     }
@@ -460,37 +536,40 @@ fun MoneyInputField(
                 unfocusedBorderColor = LocalPalette.current.cardBorder,
             ),
         )
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (showZeroZeroZero && digits.isNotEmpty() && digits.length <= 12) {
-                Surface(
-                    onClick = { onDigitsChange(digitsOnly(digits + "000")) },
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                ) {
-                    Text(
-                        ".000",
-                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontWeight = FontWeight.Bold,
-                    )
+        val showZeroBtn = showZeroZeroZero && digits.isNotEmpty() && digits.length <= 12
+        if (showZeroBtn || presets.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (showZeroBtn) {
+                    Surface(
+                        onClick = { onDigitsChange(digitsOnly(digits + "000")) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                        Text(
+                            ".000",
+                            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
-            }
-            presets.forEach { (tag, value) ->
-                Surface(
-                    onClick = { onDigitsChange(value.toString()) },
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                ) {
-                    Text(
-                        tag,
-                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                presets.forEach { (tag, value) ->
+                    Surface(
+                        onClick = { onDigitsChange(value.toString()) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Text(
+                            tag,
+                            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }

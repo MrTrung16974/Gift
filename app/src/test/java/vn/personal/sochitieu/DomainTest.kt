@@ -169,6 +169,7 @@ class DomainTest {
         assertEquals("1,5 tr", formatVndCompact(1_500_000))
         assertEquals("2 tr", formatVndCompact(2_000_000))
         assertEquals("250k", formatVndCompact(250_000))
+        assertEquals("làm tròn, không cắt bớt", listOf("2,8 tỷ", "1 tỷ", "1 tr", "10 tr"), listOf(2_787_870_000L, 999_960_000L, 999_600L, 9_960_000L).map(::formatVndCompact))
         assertEquals("500 đ", formatVndCompact(500))
         assertEquals("•••••• đ", displayVnd(500_000, hidden = true, signedPrefix = "-"))
         assertEquals("-500.000 đ", displayVnd(500_000, hidden = false, signedPrefix = "-"))

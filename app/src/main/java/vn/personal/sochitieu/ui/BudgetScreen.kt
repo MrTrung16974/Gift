@@ -67,7 +67,7 @@ fun BudgetScreen(modifier: Modifier) {
     val today = LocalDate.now(zone)
 
     val budgets by observe { it.observeBudgets() }
-    val txs by observe { it.observeTransactions() }
+    val txs by observeAllTransactions()
     val categories by observe { it.observeCategories() }
 
     var editing by remember { mutableStateOf<BudgetEntity?>(null) }
@@ -103,7 +103,7 @@ fun BudgetScreen(modifier: Modifier) {
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("Hạn mức chi tiêu", style = MaterialTheme.typography.headlineSmall)
-                    Hint("Cảnh báo tự động khi chạm 80% và 100%")
+                    Hint("Báo đỏ và gửi thông báo khi dùng đến 80% và 100%")
                 }
                 PrivacyToggleButton()
             }
@@ -131,8 +131,7 @@ fun BudgetScreen(modifier: Modifier) {
                                 text = "$pPct%",
                                 color = Color.White,
                                 background = when (pLevel) {
-                                    BudgetCalculator.EXCEEDED -> Color(0xFFEF4444).copy(alpha = 0.65f)
-                                    BudgetCalculator.WARNING -> Color(0xFFF59E0B).copy(alpha = 0.65f)
+                                    BudgetCalculator.EXCEEDED, BudgetCalculator.WARNING -> palette.alarmFill
                                     else -> Color.White.copy(alpha = 0.2f)
                                 },
                             )
@@ -165,8 +164,7 @@ fun BudgetScreen(modifier: Modifier) {
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(
                                         when (pLevel) {
-                                            BudgetCalculator.EXCEEDED -> Color(0xFFFCA5A5)
-                                            BudgetCalculator.WARNING -> Color(0xFFFDE68A)
+                                            BudgetCalculator.EXCEEDED, BudgetCalculator.WARNING -> Color(0xFFFF5252)
                                             else -> Color.White
                                         },
                                     ),
@@ -174,8 +172,8 @@ fun BudgetScreen(modifier: Modifier) {
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             StatusPill("$safeCount an toàn", Color.White, background = Color.White.copy(alpha = 0.16f))
-                            if (warnCount > 0) StatusPill("$warnCount sắp hết", Color(0xFFFEF3C7), background = Color(0xFFD97706).copy(alpha = 0.45f))
-                            if (overCount > 0) StatusPill("$overCount vượt mức", Color(0xFFFEE2E2), background = Color(0xFFDC2626).copy(alpha = 0.55f))
+                            if (warnCount > 0) StatusPill("$warnCount sắp hết", Color.White, background = palette.alarmFill)
+                            if (overCount > 0) StatusPill("$overCount vượt mức", Color.White, background = palette.alarmFill)
                         }
                     }
                 }
@@ -226,13 +224,11 @@ fun BudgetScreen(modifier: Modifier) {
                         label = "budget_bar_${b.id}",
                     )
                     val barColor = when (level) {
-                        BudgetCalculator.EXCEEDED -> palette.critical
-                        BudgetCalculator.WARNING -> palette.warning
+                        BudgetCalculator.EXCEEDED, BudgetCalculator.WARNING -> palette.alarm
                         else -> MaterialTheme.colorScheme.primary
                     }
                     val badgeBg = when (level) {
-                        BudgetCalculator.EXCEEDED -> palette.criticalContainer
-                        BudgetCalculator.WARNING -> palette.warningContainer
+                        BudgetCalculator.EXCEEDED, BudgetCalculator.WARNING -> palette.alarmFill
                         else -> MaterialTheme.colorScheme.primaryContainer
                     }
 
@@ -248,7 +244,7 @@ fun BudgetScreen(modifier: Modifier) {
                                     Text(title, style = MaterialTheme.typography.titleMedium)
                                     Hint("Theo ${b.period.label.lowercase()} · còn $daysLeft ngày")
                                 }
-                                StatusPill("$pct%", barColor, background = badgeBg)
+                                StatusPill("$pct%", if (level == BudgetCalculator.NONE) barColor else Color.White, background = badgeBg)
                             }
 
                             // Thanh tiến độ chuyển sắc bo tròn mượt
@@ -305,8 +301,7 @@ fun BudgetScreen(modifier: Modifier) {
                                 paceText,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = when (level) {
-                                    BudgetCalculator.EXCEEDED -> palette.critical
-                                    BudgetCalculator.WARNING -> palette.warning
+                                    BudgetCalculator.EXCEEDED, BudgetCalculator.WARNING -> palette.alarm
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                                 fontWeight = if (level != BudgetCalculator.NONE) FontWeight.Medium else FontWeight.Normal,

@@ -5,8 +5,15 @@ import java.text.Normalizer
 private val COMBINING = Regex("\\p{Mn}+")
 private val SPACES = Regex("\\s+")
 
+/** Nội dung ngân hàng gần như luôn không dấu; bỏ qua Normalizer thì tìm trong sổ lớn nhanh hơn nhiều. */
+private fun String.foldAscii() = buildString(length) {
+    for (c in this@foldAscii) {
+        if (c == ' ' || c in '\t'..'\r') { if (isNotEmpty() && last() != ' ') append(' ') } else append(if (c in 'a'..'z') c - 32 else c)
+    }
+}.trim()
+
 /** Bỏ dấu tiếng Việt, viết hoa, gộp khoảng trắng: dùng để so sánh nội dung. */
-fun String.foldVietnamese(): String =
+fun String.foldVietnamese(): String = if (all { it.code < 128 }) foldAscii() else
     Normalizer.normalize(this, Normalizer.Form.NFD)
         .replace(COMBINING, "")
         .replace('đ', 'd').replace('Đ', 'D')
@@ -20,24 +27,24 @@ fun formatVnd(amount: Long): String {
     return (if (amount < 0) "-" else "") + grouped + " đ"
 }
 
-/** Định dạng ngắn gọn cho trục biểu đồ hoặc nhãn hẹp: 1,5 tr / 250k / 500 đ. */
+/** Định dạng ngắn gọn cho trục biểu đồ hoặc nhãn hẹp, làm tròn: 1,5 tr / 250k / 500 đ. */
 fun formatVndCompact(amount: Long): String {
     val sign = if (amount < 0) "-" else ""
     val abs = kotlin.math.abs(amount)
     return when {
-        abs >= 1_000_000_000L -> {
-            val v = abs / 100_000_000L
+        abs >= 999_950_000L -> {
+            val v = (abs + 50_000_000L) / 100_000_000L
             val whole = v / 10
             val frac = v % 10
             if (frac == 0L) "${sign}${whole} tỷ" else "${sign}${whole},${frac} tỷ"
         }
-        abs >= 1_000_000L -> {
-            val v = abs / 100_000L
+        abs >= 999_500L -> {
+            val v = (abs + 50_000L) / 100_000L
             val whole = v / 10
             val frac = v % 10
             if (frac == 0L) "${sign}${whole} tr" else "${sign}${whole},${frac} tr"
         }
-        abs >= 1_000L -> "${sign}${abs / 1_000L}k"
+        abs >= 1_000L -> "${sign}${(abs + 500L) / 1_000L}k"
         else -> "${sign}${abs} đ"
     }
 }

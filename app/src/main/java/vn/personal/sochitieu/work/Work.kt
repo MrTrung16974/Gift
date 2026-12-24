@@ -139,7 +139,10 @@ class PendingTransferWorker(context: Context, params: WorkerParameters) : Corout
 
 class CleanupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        applicationContext.container.dao.deleteRawBefore(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(14))
+        val dao = applicationContext.container.dao
+        val now = System.currentTimeMillis()
+        dao.deleteRawBefore(now - TimeUnit.DAYS.toMillis(14))
+        dao.deleteAlertStateBefore(now - TimeUnit.DAYS.toMillis(62)) // Kỳ dài nhất là một tháng.
         return Result.success()
     }
 }

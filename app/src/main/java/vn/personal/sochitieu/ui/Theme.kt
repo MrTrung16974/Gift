@@ -52,7 +52,11 @@ data class AppPalette(
     val criticalContainer: Color,
     val track: Color,
     val categoryColors: List<Color>,
-)
+) {
+    /** Đỏ đậm cho khoản sắp hết hoặc đã hết tiền; [alarmFill] là nền cho chữ trắng. */
+    val alarm get() = if (isDark) Color(0xFFFF5252) else alarmFill
+    val alarmFill get() = Color(0xFFE00000)
+}
 
 private val JewelLight = listOf(
     Color(0xFF0EA5E9), // Sky

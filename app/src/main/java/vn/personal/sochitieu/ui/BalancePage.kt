@@ -33,7 +33,7 @@ fun BalancePage() {
     val c = rememberContainer()
     val scope = rememberCoroutineScope()
     val checks by observe { it.observeBalanceChecks() }
-    val txs by observe { it.observeTransactions() }
+    val txs by observeAllTransactions()
     var checking by remember { mutableStateOf<Bank?>(null) }
 
     GlassCard {

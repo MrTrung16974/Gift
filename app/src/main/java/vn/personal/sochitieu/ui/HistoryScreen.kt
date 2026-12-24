@@ -1,5 +1,8 @@
 package vn.personal.sochitieu.ui
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.produceState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -126,7 +129,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}) {
     val currentMonthIndex = YearMonth.from(today).toIndex()
 
     val displayName by c.settings.displayName.collectAsStateWithLifecycle()
-    val txs by observe { it.observeTransactions() }
+    val txs by observeAllTransactions()
     val categories by observe { it.observeCategories() }
     val bills by observe { it.observeBills() }
     val rejected by observe { it.observeRejected() }
@@ -148,12 +151,9 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}) {
     val categoryMap = remember(categories) { categories.associateBy { it.id } }
     val billMap = remember(bills) { bills.associateBy { it.id } }
 
-    val suggested = remember(txs, rejected) {
-        val set = rejected.toSet()
-        txs.filter { it.linkedTransactionId == null }
-            .groupBy { it.amount }.values
-            .flatMap { g -> g.filter { a -> g.any { TransferMatcher.isCandidate(a, it, set) } } }
-            .map { it.id }.toSet()
+    val suggested = remember(txs, rejected) { TransferMatcher.suggested(txs, rejected.toSet()) }
+    val foldedNames = remember(categories, bills) {
+        Triple(categories.associate { it.id to it.name.foldVietnamese() }, bills.associate { it.id to it.name.foldVietnamese() }, Bank.entries.associateWith { it.label.foldVietnamese() })
     }
 
     val totalReviewCount = remember(txs) { txs.count { it.needsReview } }
@@ -171,7 +171,12 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}) {
     val allExpense = remember(txs) { txs.sumOf(BudgetCalculator::spentOf) }
     val allSetAside = remember(txs) { Savings.setAside(txs) }
 
-    val shown = remember(txs, filter, selectedMonth, allMonths, query, categoryMap, billMap) {
+    // Bỏ dấu sẵn cả sổ ở luồng nền ngay khi mở ô tìm, để gõ không bị khựng.
+    val foldedContent by produceState(emptyMap<Long, String>(), txs, searchOpen) {
+        value = if (searchOpen) withContext(Dispatchers.Default) { txs.associate { it.id to it.content.foldVietnamese() } } else emptyMap()
+    }
+
+    val shown = remember(txs, filter, selectedMonth, allMonths, query, foldedNames) {
         val q = query.foldVietnamese()
         val qDigits = digitsOnly(query)
         val monthRange = if (allMonths) null else {
@@ -194,9 +199,8 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}) {
             }
             if (!matchesFilter) return@filter false
             if (q.isEmpty()) return@filter true
-            val catName = tx.categoryId?.let { categoryMap[it]?.name }.orEmpty()
-            val billName = tx.billId?.let { billMap[it]?.name }.orEmpty()
-            val haystack = "${tx.content} ${tx.bank.label} $catName $billName".foldVietnamese()
+            val (catNames, billNames, bankNames) = foldedNames
+            val haystack = listOfNotNull(foldedContent[tx.id] ?: tx.content.foldVietnamese(), bankNames[tx.bank], catNames[tx.categoryId], billNames[tx.billId]).joinToString(" ")
             q in haystack || (qDigits.isNotEmpty() && qDigits in tx.amount.toString())
         }.groupBy { it.occurredAt.toLocalDate(zone) }
     }
@@ -276,6 +280,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}) {
                             Text(
                                 if (allMonths) "Tổng chi tiêu toàn thời gian" else "Chi tiêu tháng ${monthText(selectedMonth)}",
                                 style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
                                 color = Color.White.copy(alpha = 0.85f),
                             )
                             Surface(

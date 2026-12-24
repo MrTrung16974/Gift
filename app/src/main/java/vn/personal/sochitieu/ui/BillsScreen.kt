@@ -81,7 +81,7 @@ fun BillsScreen(modifier: Modifier) {
     val palette = LocalPalette.current
     val hidden = LocalHideAmounts.current
     val bills by observe { it.observeBills() }
-    val txs by observe { it.observeTransactions() }
+    val txs by observeAllTransactions()
     val categories by observe { it.observeCategories() }
 
     val today = LocalDate.now()

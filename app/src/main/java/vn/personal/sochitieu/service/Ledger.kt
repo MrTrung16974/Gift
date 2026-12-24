@@ -189,6 +189,7 @@ class Ledger(
         dao.clearPlanGroupOnCategories(id)
         dao.clearPlanGroupOnBills(id)
         dao.deletePlanGroup(id)
+        alerts.forgetPlanGroup(id)
     }
 
     suspend fun ingest(raw: RawNotificationEntity) {
@@ -414,7 +415,7 @@ class Ledger(
 
     private suspend fun linkRefund(tx: TransactionEntity): TransactionEntity {
         if (!Refunds.isLoose(tx)) return tx
-        val expense = Refunds.match(tx, dao.transactions()) ?: return tx
+        val expense = Refunds.match(tx, (dao.transactionsBetween(tx.occurredAt - Refunds.LOOK_BACK, tx.occurredAt + Refunds.LOOK_AHEAD + 1) + dao.splitTransactions()).distinctBy { it.id }) ?: return tx
         dao.update(expense.copy(needsReview = false), tx.copy(repaysId = expense.id))
         repairSplits() // Để khoản hoàn kế tiếp thấy đúng phần chưa hoàn.
         return dao.transaction(tx.id)!!
@@ -422,7 +423,7 @@ class Ledger(
 
     /** Gắn các khoản hoàn tiền đã ghi từ trước; khoản người dùng đã gỡ ra thì để nguyên. */
     suspend fun matchRefunds() {
-        val loose = dao.transactions().filter(Refunds::isLoose).ifEmpty { return }
+        val loose = dao.unmarkedIncome().filter(Refunds::isLoose).ifEmpty { return }
         change { loose.mapNotNull { dao.transaction(it.id) }.forEach { linkRefund(it) } }
     }
 
@@ -715,7 +716,7 @@ class Ledger(
 
     /** Sổ (hoặc bản sao lưu) cũ không ghi ai chọn danh mục: khác với từ khóa thì là người dùng chọn. */
     suspend fun labelOldCategories() {
-        val old = dao.transactions().filter { it.categoryId != null && it.categorySource == CategorySource.NONE && it.billId == null }
+        val old = dao.unlabelledPicks()
         if (old.isEmpty()) return
         change {
             val rules = dao.rules()

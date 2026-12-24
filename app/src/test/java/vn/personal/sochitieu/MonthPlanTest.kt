@@ -7,6 +7,7 @@ import org.junit.Test
 import vn.personal.sochitieu.data.CategoryEntity
 import vn.personal.sochitieu.data.MonthlyBillEntity
 import vn.personal.sochitieu.domain.Bank
+import vn.personal.sochitieu.domain.BudgetCalculator
 import vn.personal.sochitieu.domain.Direction
 import vn.personal.sochitieu.domain.MonthPlan
 import vn.personal.sochitieu.domain.PeriodKind
@@ -52,6 +53,23 @@ class MonthPlanTest {
         assertEquals(-6_000_000L to -6_000_000L, short.pool to short.left)
         assertTrue(short.lines.filterNot { it.isFixed }.all { it.planned == 0L })
         assertNull(plan(emptyList()).percentOfIncome(1))
+    }
+
+    @Test fun warnsWhenASpendingShareIsNearlyGoneButNotWhenSavingIsDone() {
+        val planned = plan(listOf(income(29_400_000))).line("Thực phẩm").planned
+        fun level(spent: Long, bills: List<MonthlyBillEntity> = emptyList()) =
+            plan(listOf(income(29_400_000), tx(1, amount = spent, categoryId = 1)), bills).line("Thực phẩm").level
+        assertEquals(BudgetCalculator.NONE, level(planned * 79 / 100))
+        assertEquals(BudgetCalculator.WARNING, level(planned * 81 / 100))
+        assertEquals(BudgetCalculator.EXCEEDED, level(planned + 1))
+        assertEquals("tiền giữ cho khoản định kỳ cũng tính", BudgetCalculator.WARNING, level(planned * 50 / 100, listOf(bill(1, planned * 35 / 100, "Thực phẩm"))))
+
+        val saved = plan(listOf(income(29_400_000), tx(1, amount = 28_000_000, type = TxType.SAVING), tx(2, amount = 10_000_000).copy(billId = 1, billMonth = month.toIndex())), listOf(bill(1, 10_000_000, "Nhà")))
+        assertEquals(BudgetCalculator.NONE, saved.line("Tiết kiệm").level)
+        assertEquals(BudgetCalculator.NONE, saved.line("Nhà").level)
+        val invest = MonthPlan.build(month, listOf(income(29_400_000), tx(1, amount = 9_000_000, categoryId = 3)), groups, listOf(CategoryEntity(3, "Đầu tư", planGroupId = groupId("Đầu tư"))), emptyList(), today, ZONE)
+        assertEquals(BudgetCalculator.NONE, invest.line("Đầu tư").level)
+        assertEquals("chưa có lương thì không báo", BudgetCalculator.NONE, plan(listOf(tx(1, amount = 500_000, categoryId = 1))).line("Thực phẩm").level)
     }
 
     @Test fun leftoverSubtractsFixedBillsSpendingAndSavingsOnce() {

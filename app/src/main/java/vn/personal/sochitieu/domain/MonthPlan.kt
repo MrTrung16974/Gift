@@ -21,6 +21,13 @@ data class PlanLine(
 ) {
     val isFixed get() = group.fixedAmount != null
     val remaining get() = planned - used - due
+
+    /** Để dành, đầu tư, quỹ: dùng hết phần được chia là đạt kế hoạch, không phải sắp hết tiền. */
+    private val buildsUp get() = group.isSavings || group.goalId != null ||
+        group.name.foldVietnamese().let { name -> listOf("DAU TU", "TIET KIEM", "QUY").any { containsWord(name, it) } }
+
+    /** Mức cảnh báo của khoản chi được chia tiền; tiền đang giữ cho khoản định kỳ cũng coi như đã dùng. */
+    val level get() = if (isFixed || buildsUp) BudgetCalculator.NONE else BudgetCalculator.level(used + due, planned)
 }
 
 /**

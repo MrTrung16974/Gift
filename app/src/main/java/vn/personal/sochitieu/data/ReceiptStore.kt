@@ -21,9 +21,12 @@ class ReceiptStore(private val context: Context) {
 
     fun import(uri: Uri): String = save(decode(uri))
 
+    /** Lưu với cạnh dài tối đa [MAX_SIDE]: vẫn đọc rõ chữ, dung lượng nhỏ hơn nhiều so với ảnh gốc. */
     fun save(bitmap: Bitmap): String {
+        val scale = MAX_SIDE.toFloat() / max(bitmap.width, bitmap.height)
+        val small = if (scale < 1) Bitmap.createScaledBitmap(bitmap, max(1, (bitmap.width * scale).toInt()), max(1, (bitmap.height * scale).toInt()), true) else bitmap
         val name = "${UUID.randomUUID()}.jpg"
-        file(name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+        file(name).outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 80, it) }
         return name
     }
 

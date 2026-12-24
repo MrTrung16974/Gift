@@ -32,7 +32,7 @@ class CategoryAsker(private val context: Context, private val dao: AppDao) {
         // Khoản cũ được đọc bù (vừa bật lại quyền, khởi động lại máy) thì không hỏi dồn.
         if (tx == null || !open(tx) || now - tx.postedAt > MAX_AGE) return
         val categories = dao.categories().associateBy { it.id }
-        val common = dao.transactions().mapNotNull { it.categoryId }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }
+        val common = dao.commonCategories()
         val choices = (suggestions + common + categories.keys).distinct().mapNotNull(categories::get).take(BUTTONS)
         val title = "Vừa chi ${formatVnd(tx.amount)}, vào mục nào?"
         val builder = Notifications.builder(context, Notifications.ASK, title, "${tx.content}\nMục khác: chạm vào đây.", "Mở ứng dụng để chọn mục")
@@ -50,7 +50,7 @@ class CategoryAsker(private val context: Context, private val dao: AppDao) {
     suspend fun askRepayment(id: Long, now: Long = System.currentTimeMillis()) {
         val tx = dao.transaction(id) ?: return
         if (now - tx.postedAt > MAX_AGE) return
-        val waiting = Splits.worthAsking(tx, dao.transactions()).take(BUTTONS).ifEmpty { return }
+        val waiting = Splits.worthAsking(tx, dao.splitTransactions()).take(BUTTONS).ifEmpty { return }
         val names = dao.categories().associate { it.id to it.name }
         val title = "Vừa nhận ${formatVnd(tx.amount)}, trả lại cho khoản nào?"
         val builder = Notifications.builder(context, Notifications.ASK, title, "${tx.content}\nKhông phải tiền trả lại: bỏ qua thông báo này.", "Mở ứng dụng để chọn khoản")
@@ -78,7 +78,7 @@ class CategoryAsker(private val context: Context, private val dao: AppDao) {
             .filter { it.id >= BASE_ID && it.notification.channelId == Notifications.ASK }
             .forEach {
                 val tx = dao.transaction((it.id - BASE_ID).toLong())
-                val asking = open(tx) || (tx?.type == TxType.INCOME && Splits.worthAsking(tx, dao.transactions()).isNotEmpty())
+                val asking = open(tx) || (tx?.type == TxType.INCOME && Splits.worthAsking(tx, dao.splitTransactions()).isNotEmpty())
                 if (!asking) NotificationManagerCompat.from(context).cancel(it.id)
             }
     }

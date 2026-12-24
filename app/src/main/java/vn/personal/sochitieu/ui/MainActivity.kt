@@ -1,5 +1,11 @@
 package vn.personal.sochitieu.ui
 
+import kotlinx.coroutines.delay
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
@@ -127,10 +133,20 @@ class MainActivity : FragmentActivity() {
 }
 
 @Composable
+private fun LoadingLedger() {
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(300); slow = true }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.Center) {
+        if (slow) CircularProgressIndicator()
+    }
+}
+
+@Composable
 private fun MainScreen() {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(OpenRequest.txId) { if (OpenRequest.txId != null) tab = 0 }
-    val txs by observe { it.observeTransactions() }
+    val loaded by rememberContainer().transactions.collectAsStateWithLifecycle()
+    val txs = loaded ?: return LoadingLedger() // Không hiện 0 đ trong lúc sổ lớn đang được đọc.
     val bills by observe { it.observeBills() }
     val reviewCount = remember(txs) { txs.count { it.needsReview } }
     val attentionBills = remember(bills, txs) {

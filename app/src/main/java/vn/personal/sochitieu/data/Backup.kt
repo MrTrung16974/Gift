@@ -5,9 +5,12 @@ import android.net.Uri
 import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
+import kotlinx.serialization.json.encodeToStream
 import vn.personal.sochitieu.domain.BackupCrypto
 import vn.personal.sochitieu.domain.BackupException
 import java.io.File
@@ -40,6 +43,7 @@ data class BackupData(
     companion object { const val VERSION = 11 }
 }
 
+@OptIn(ExperimentalSerializationApi::class)
 class Backup(private val context: Context, private val db: AppDatabase, private val receipts: ReceiptStore, private val settings: Settings) {
     private val json = Json { encodeDefaults = true }
     private val dao get() = db.dao()
@@ -57,7 +61,7 @@ class Backup(private val context: Context, private val db: AppDatabase, private 
             }
             ZipOutputStream(zip.outputStream()).use { out ->
                 out.putNextEntry(ZipEntry(DATA))
-                out.write(json.encodeToString(BackupData.serializer(), data).toByteArray())
+                json.encodeToStream(BackupData.serializer(), data, out) // Ghi thẳng ra file, sổ lớn không phải nằm trọn trong bộ nhớ.
                 data.receipts.map { receipts.file(it.fileName) }.filter { it.exists() }.distinct().forEach { f ->
                     out.putNextEntry(ZipEntry("$IMAGES${f.name}"))
                     f.inputStream().use { it.copyTo(out) }
@@ -76,7 +80,7 @@ class Backup(private val context: Context, private val db: AppDatabase, private 
             ZipFile(file).use { zip ->
                 val entry = zip.getEntry(DATA) ?: throw BackupException("File sao lưu không có dữ liệu.")
                 val data = try {
-                    json.decodeFromString(BackupData.serializer(), zip.getInputStream(entry).use { it.readBytes().decodeToString() })
+                    zip.getInputStream(entry).use { json.decodeFromStream(BackupData.serializer(), it) }
                 } catch (e: SerializationException) {
                     throw BackupException("Không đọc được dữ liệu; file có thể đến từ phiên bản mới hơn.", e)
                 }

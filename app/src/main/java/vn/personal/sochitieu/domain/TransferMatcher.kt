@@ -25,6 +25,13 @@ object TransferMatcher {
         }
     }
 
+    /** Các giao dịch có ít nhất một khoản khác có thể ghép thành chuyển nội bộ. */
+    fun suggested(txs: List<TransactionEntity>, rejected: Set<RejectedPairEntity>): Set<Long> {
+        val (into, out) = txs.filter { it.linkedTransactionId == null }.partition { it.direction == Direction.IN }
+        val outByAmount = out.groupBy { it.amount }
+        return into.flatMap { a -> outByAmount[a.amount].orEmpty().filter { isCandidate(a, it, rejected) }.flatMap { listOf(a.id, it.id) } }.toSet()
+    }
+
     fun isCandidate(a: TransactionEntity, b: TransactionEntity, rejected: Set<RejectedPairEntity>) =
         a.id != b.id &&
             a.bank != b.bank &&

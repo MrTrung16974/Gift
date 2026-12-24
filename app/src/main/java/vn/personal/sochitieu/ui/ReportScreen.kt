@@ -118,7 +118,7 @@ fun ReportScreen(modifier: Modifier) {
     val zone = ZoneId.systemDefault()
     val today = LocalDate.now(zone)
 
-    val txs by observe { it.observeTransactions() }
+    val txs by observeAllTransactions()
     val categories by observe { it.observeCategories() }
     val bills by observe { it.observeBills() }
     val groups by observe { it.observePlanGroups() }
@@ -318,7 +318,7 @@ fun ReportScreen(modifier: Modifier) {
                 Hint("Chưa có khoản chi nào trong kỳ này.", Modifier.padding(vertical = 16.dp))
             } else {
                 Hint(listOfNotNull(changeFromBefore(report, today, hidden).takeIf { plan != null }, "Chạm vào một mục để xem từng khoản.").joinToString(". "))
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(14.dp))
                 SpendSection(report, categories, hidden) { tx, categoryId -> c.scope.launch { c.ledger.setCategory(tx, categoryId) } }
             }
         }

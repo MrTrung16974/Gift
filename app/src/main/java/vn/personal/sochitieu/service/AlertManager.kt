@@ -9,60 +9,92 @@ import vn.personal.sochitieu.data.AlertStateEntity
 import vn.personal.sochitieu.data.AppDao
 import vn.personal.sochitieu.data.BudgetEntity
 import vn.personal.sochitieu.domain.BudgetCalculator
+import vn.personal.sochitieu.domain.BudgetPeriod
+import vn.personal.sochitieu.domain.MonthPlan
 import vn.personal.sochitieu.domain.TransferState
 import vn.personal.sochitieu.domain.formatVnd
+import vn.personal.sochitieu.domain.toLocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 
-/** Giữ thông báo hạn mức khớp với tổng chi hiện tại: bắn khi tăng mức, hạ hoặc hủy khi giảm. */
+/** Giữ thông báo hạn mức và thông báo từng khoản trong kế hoạch tháng khớp với tổng chi hiện tại: bắn khi tăng mức, hạ hoặc hủy khi giảm. */
 class AlertManager(private val context: Context, private val dao: AppDao) {
     private val mutex = Mutex()
 
     suspend fun evaluate(now: Long = System.currentTimeMillis()) = mutex.withLock {
-        dao.budgets().forEach { evaluate(it, now) }
+        val zone = ZoneId.systemDefault()
+        // Khoản nghi là chuyển nội bộ được hoãn cảnh báo trong lúc chờ thông báo đối ứng.
+        val budgets = dao.budgets()
+        val month = BudgetCalculator.range(BudgetPeriod.MONTH, now, zone)
+        val ranges = budgets.map { BudgetCalculator.range(it.period, now, zone) } + month
+        val txs = dao.transactionsForAlerts(ranges.minOf { it.start }, ranges.maxOf { it.end }).filterNot { it.transferState == TransferState.PENDING && now - it.postedAt < DEFER_MS }
+        val categories = dao.categories()
+        budgets.forEach { b ->
+            val range = BudgetCalculator.range(b.period, now, zone)
+            val spent = BudgetCalculator.spent(b, txs, range)
+            val name = categories.find { it.id == b.categoryId }?.name ?: "Tổng chi"
+            evaluate(Watched(b.id, "$name · ${b.period.label.lowercase()}", spent, b.limitAmount, BudgetCalculator.level(spent, b.limitAmount), range.start))
+        }
+        val groups = dao.planGroups()
+        if (groups.isEmpty()) return@withLock
+        val today = now.toLocalDate(zone)
+        MonthPlan.build(YearMonth.from(today), txs, groups, categories, dao.bills(), today, zone).lines.forEach {
+            evaluate(Watched(planKey(it.group.id), it.group.name, it.used + it.due, it.planned, it.level, month.start))
+        }
     }
 
-    fun cancel(budget: BudgetEntity) = NotificationManagerCompat.from(context).cancel(idOf(budget))
+    fun cancel(budget: BudgetEntity) = NotificationManagerCompat.from(context).cancel(idOf(budget.id))
 
-    private suspend fun evaluate(budget: BudgetEntity, now: Long) {
-        val range = BudgetCalculator.range(budget.period, now, ZoneId.systemDefault())
-        // Khoản nghi là chuyển nội bộ được hoãn cảnh báo trong lúc chờ thông báo đối ứng.
-        val txs = dao.transactionsBetween(range.start, range.end)
-            .filterNot { it.transferState == TransferState.PENDING && now - it.postedAt < DEFER_MS }
-        val spent = BudgetCalculator.spent(budget, txs, range)
-        val level = BudgetCalculator.level(spent, budget.limitAmount)
-        val previous = dao.alertLevel(budget.id, range.start) ?: BudgetCalculator.NONE
+    suspend fun forgetPlanGroup(id: Long) {
+        NotificationManagerCompat.from(context).cancel(idOf(planKey(id)))
+        dao.deleteAlertState(planKey(id))
+    }
+
+    /** @param key khóa trong alert_state: hạn mức dùng id của nó, khoản kế hoạch dùng số âm. */
+    private class Watched(val key: Long, val name: String, val spent: Long, val limit: Long, val level: Int, val periodStart: Long)
+
+    private suspend fun evaluate(item: Watched) {
+        val level = item.level
+        val previous = dao.alertLevel(item.key, item.periodStart) ?: BudgetCalculator.NONE
         if (level == previous) {
             // Cập nhật số tiền nếu thông báo còn hiện; không dựng lại cái người dùng đã gạt đi.
-            if (level != BudgetCalculator.NONE && isShowing(budget)) notify(budget, level, spent, silent = true)
+            if (level != BudgetCalculator.NONE && isShowing(item.key)) notify(item, silent = true)
             return
         }
 
         if (level == BudgetCalculator.NONE) {
-            cancel(budget)
-        } else if (!notify(budget, level, spent, silent = level < previous)) {
+            NotificationManagerCompat.from(context).cancel(idOf(item.key))
+        } else if (!notify(item, silent = level < previous)) {
             return // Chưa có quyền gửi: không ghi nhận, để lần sau thử lại.
         }
-        dao.upsert(AlertStateEntity(budget.id, range.start, level))
+        dao.upsert(AlertStateEntity(item.key, item.periodStart, level))
     }
 
-    private suspend fun notify(budget: BudgetEntity, level: Int, spent: Long, silent: Boolean): Boolean {
-        val category = budget.categoryId?.let { id -> dao.categories().find { it.id == id }?.name } ?: "Tổng chi"
-        val exceeded = level == BudgetCalculator.EXCEEDED
-        val scope = "$category · ${budget.period.label.lowercase()}"
-        val title = if (exceeded) "Vượt hạn mức: $scope" else "Sắp hết hạn mức: $scope"
-        val percent = spent * 100 / budget.limitAmount
-        val text = "Đã chi ${formatVnd(spent)} / ${formatVnd(budget.limitAmount)} ($percent%)"
+    private fun notify(item: Watched, silent: Boolean): Boolean {
+        val left = item.limit - item.spent
+        val title = when {
+            left < 0 -> "🔴 Đã vượt: ${item.name}"
+            left == 0L -> "🔴 Đã hết: ${item.name}"
+            else -> "🔴 Sắp hết: ${item.name}"
+        }
+        val used = "Đã dùng ${formatVnd(item.spent)} / ${formatVnd(item.limit)} (${item.spent * 100 / item.limit}%)"
+        val text = (if (left > 0) "Chỉ còn ${formatVnd(left)}. " else if (left < 0) "Vượt ${formatVnd(-left)}. " else "") + used
         val notification = Notifications.builder(context, Notifications.ALERTS, title, text, "Mở ứng dụng để xem chi tiết")
-            .setColor(if (exceeded) 0xFFDC3C3D.toInt() else 0xFFFBB315.toInt())
+            .setColor(0xFFE00000.toInt())
             .setSilent(silent)
             .build()
-        return Notifications.post(context, idOf(budget), notification)
+        return Notifications.post(context, idOf(item.key), notification)
     }
 
-    private fun isShowing(budget: BudgetEntity) =
-        context.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == idOf(budget) }
+    private fun isShowing(key: Long) =
+        context.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == idOf(key) }
 
-    private fun idOf(budget: BudgetEntity) = 1000 + budget.id.toInt()
+    private fun planKey(groupId: Long) = -groupId
 
-    companion object { const val DEFER_MS = 60_000L }
+    private fun idOf(key: Long) = if (key >= 0) 1000 + key.toInt() else PLAN_BASE_ID - key.toInt()
+
+    companion object {
+        const val DEFER_MS = 60_000L
+        private const val PLAN_BASE_ID = 500_000
+    }
 }

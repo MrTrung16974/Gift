@@ -650,6 +650,152 @@ object AppIcons {
             }
         }
     }
+
+    /** Biểu tượng tích lũy / gửi tiết kiệm (hũ tiền và đồng xu). */
+    val Savings: ImageVector by lazy {
+        strokeIcon("Savings") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                // Thân hũ / ống tiết kiệm
+                moveTo(5.5f, 13.5f)
+                curveTo(5.5f, 10.2f, 8.2f, 8.5f, 12f, 8.5f)
+                curveTo(15.8f, 8.5f, 18.5f, 10.2f, 18.5f, 13.5f)
+                curveTo(18.5f, 17.2f, 16f, 20f, 12f, 20f)
+                curveTo(8f, 20f, 5.5f, 17.2f, 5.5f, 13.5f)
+                close()
+                // Khe nhét tiền
+                moveTo(9.5f, 12.2f)
+                horizontalLineTo(14.5f)
+                // Đồng xu phía trên
+                moveTo(14.3f, 5.2f)
+                arcTo(2.3f, 2.3f, 0f, true, true, 9.7f, 5.2f)
+                arcTo(2.3f, 2.3f, 0f, true, true, 14.3f, 5.2f)
+            }
+        }
+    }
+
+    /** Biểu tượng mục tiêu tích lũy (cờ mốc). */
+    val Flag: ImageVector by lazy {
+        strokeIcon("Flag") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(5.5f, 20.5f)
+                verticalLineTo(4f)
+                moveTo(5.5f, 4.5f)
+                horizontalLineTo(16.5f)
+                curveTo(17.8f, 4.5f, 18.5f, 5.3f, 18.5f, 6.4f)
+                verticalLineTo(11.6f)
+                curveTo(18.5f, 12.7f, 17.8f, 13.5f, 16.5f, 13.5f)
+                horizontalLineTo(5.5f)
+            }
+        }
+    }
+
+    /** Biểu tượng chia tiền nhóm (nhiều người). */
+    val Users: ImageVector by lazy {
+        strokeIcon("Users") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                // Người chính
+                moveTo(12.2f, 8.2f)
+                arcTo(3.2f, 3.2f, 0f, true, true, 5.8f, 8.2f)
+                arcTo(3.2f, 3.2f, 0f, true, true, 12.2f, 8.2f)
+                moveTo(3f, 19f)
+                curveTo(3.5f, 16f, 6f, 14.2f, 9f, 14.2f)
+                curveTo(12f, 14.2f, 14.5f, 16f, 15f, 19f)
+                // Người thứ hai bên phải
+                moveTo(15.2f, 6.2f)
+                curveTo(16.8f, 6.5f, 18f, 7.8f, 18f, 9.4f)
+                curveTo(18f, 10.9f, 16.9f, 12.1f, 15.4f, 12.4f)
+                moveTo(16.8f, 14.6f)
+                curveTo(18.9f, 15.2f, 20.5f, 16.8f, 21f, 19f)
+            }
+        }
+    }
+
+    /** Biểu tượng biên lai / hóa đơn chia sẻ. */
+    val Receipt: ImageVector by lazy {
+        strokeIcon("Receipt") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(5.5f, 4f)
+                curveTo(5.5f, 3.4f, 6f, 3f, 6.5f, 3f)
+                horizontalLineTo(17.5f)
+                curveTo(18f, 3f, 18.5f, 3.4f, 18.5f, 4f)
+                verticalLineTo(20.5f)
+                lineTo(15.5f, 18.5f)
+                lineTo(12f, 20.5f)
+                lineTo(8.5f, 18.5f)
+                lineTo(5.5f, 20.5f)
+                close()
+                moveTo(8.8f, 8.2f)
+                horizontalLineTo(15.2f)
+                moveTo(8.8f, 11.8f)
+                horizontalLineTo(15.2f)
+                moveTo(8.8f, 15.2f)
+                horizontalLineTo(12.6f)
+            }
+        }
+    }
+
+    /** Biểu tượng chia kế hoạch (biểu đồ tròn). */
+    val PieChart: ImageVector by lazy {
+        strokeIcon("PieChart") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(12f, 3.5f)
+                verticalLineTo(12f)
+                horizontalLineTo(20.5f)
+                curveTo(20.5f, 16.7f, 16.7f, 20.5f, 12f, 20.5f)
+                curveTo(7.3f, 20.5f, 3.5f, 16.7f, 3.5f, 12f)
+                curveTo(3.5f, 7.3f, 7.3f, 3.5f, 12f, 3.5f)
+                close()
+                moveTo(14.8f, 4.2f)
+                curveTo(17.5f, 5f, 19.5f, 7f, 20.2f, 9.5f)
+                horizontalLineTo(14.8f)
+                close()
+            }
+        }
+    }
+
+    /** Biểu tượng đối chiếu cân bằng số dư. */
+    val Scale: ImageVector by lazy {
+        strokeIcon("Scale") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(12f, 4f)
+                verticalLineTo(20f)
+                moveTo(7.5f, 20f)
+                horizontalLineTo(16.5f)
+                moveTo(4.5f, 7.5f)
+                horizontalLineTo(19.5f)
+                moveTo(6.5f, 7.5f)
+                lineTo(4f, 13.5f)
+                horizontalLineTo(9f)
+                close()
+                moveTo(17.5f, 7.5f)
+                lineTo(15f, 13.5f)
+                horizontalLineTo(20f)
+                close()
+            }
+        }
+    }
+
+    /** Biểu tượng cảnh báo mềm mại. */
+    val AlertTriangle: ImageVector by lazy {
+        strokeIcon("AlertTriangle") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(10.6f, 4.8f)
+                curveTo(11.2f, 3.7f, 12.8f, 3.7f, 13.4f, 4.8f)
+                lineTo(20.6f, 17.6f)
+                curveTo(21.2f, 18.7f, 20.4f, 20f, 19.2f, 20f)
+                horizontalLineTo(4.8f)
+                curveTo(3.6f, 20f, 2.8f, 18.7f, 3.4f, 17.6f)
+                close()
+                moveTo(12f, 9.5f)
+                verticalLineTo(13.5f)
+            }
+            path(fill = stroke) {
+                moveTo(13f, 16.5f)
+                arcTo(1f, 1f, 0f, true, true, 11f, 16.5f)
+                arcTo(1f, 1f, 0f, true, true, 13f, 16.5f)
+            }
+        }
+    }
 }
 
 data class CategoryVisual(val icon: ImageVector, val color: Color)
@@ -659,11 +805,17 @@ fun categoryVisual(name: String?, palette: AppPalette, isBill: Boolean = false):
     val folded = name.orEmpty().foldVietnamese()
     val colors = palette.categoryColors
     return when {
-        folded.contains("AN UONG") || folded.contains("CAFE") || folded.contains("DO AN") ->
+        folded.contains("TIET KIEM") || folded.contains("TICH KIEM") ->
+            CategoryVisual(AppIcons.Savings, colors[3])
+        folded.contains("QUY") || folded.contains("DAU TU") || folded.contains("CHUNG KHOAN") ->
+            CategoryVisual(AppIcons.Sparkles, colors[6])
+        folded.contains("CHO NO") || folded.contains("CHO VAY") || folded.contains("TRA NO") || folded.contains("TRA GOP") ->
+            CategoryVisual(AppIcons.SwapHorizontal, colors[7])
+        folded.contains("AN UONG") || folded.contains("CAFE") || folded.contains("DO AN") || folded.contains("THUC PHAM") ->
             CategoryVisual(AppIcons.Food, colors[1])
-        folded.contains("DI CHUYEN") || folded.contains("XE") || folded.contains("XANG") ->
+        folded.contains("DI CHUYEN") || folded.contains("DI LAI") || folded.contains("XE") || folded.contains("XANG") ->
             CategoryVisual(AppIcons.Transport, colors[0])
-        folded.contains("MUA SAM") || folded.contains("SHOP") || folded.contains("QUAN AO") ->
+        folded.contains("MUA SAM") || folded.contains("SHOP") || folded.contains("QUAN AO") || folded.contains("TIEU DUNG") ->
             CategoryVisual(AppIcons.ShoppingBag, colors[2])
         isBill || folded.contains("HOA DON") || folded.contains("DIEN") || folded.contains("NUOC") || folded.contains("INTERNET") ->
             CategoryVisual(AppIcons.Bolt, colors[5])

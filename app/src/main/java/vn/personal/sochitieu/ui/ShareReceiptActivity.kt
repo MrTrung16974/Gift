@@ -169,7 +169,7 @@ private fun Form(r: Reading.Done, bank: Bank?, onBank: (Bank) -> Unit, onClose: 
     val scope = rememberCoroutineScope()
     val palette = LocalPalette.current
     val categories by observe { it.observeCategories() }
-    val txs by observe { it.observeTransactions() }
+    val txs by observeAllTransactions()
     val draft = r.draft
     var amount by remember { mutableStateOf(draft.amounts.firstOrNull()?.toString().orEmpty()) }
     var content by remember { mutableStateOf(draft.content) }

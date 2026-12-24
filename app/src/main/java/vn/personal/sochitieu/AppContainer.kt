@@ -14,13 +14,24 @@ import vn.personal.sochitieu.service.CategoryAsker
 import vn.personal.sochitieu.service.Ledger
 import vn.personal.sochitieu.service.Notifications
 import vn.personal.sochitieu.work.Work
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import vn.personal.sochitieu.data.TransactionEntity
 
 class AppContainer(context: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val settings = Settings(context)
     val db by lazy { AppDatabase.open(context) }
     val dao by lazy { db.dao() }
+    /**
+     * Cả sổ, mới nhất trước; null khi chưa nạp xong lần đầu. Dùng chung cho mọi màn hình,
+     * vì đọc lại hàng chục nghìn dòng mỗi lần đổi tab là phần chậm nhất của app.
+     */
+    val transactions: StateFlow<List<TransactionEntity>?> by lazy {
+        dao.observeTransactions().stateIn(scope, SharingStarted.WhileSubscribed(60_000), null)
+    }
     val receipts by lazy { ReceiptStore(context) }
     val alerts by lazy { AlertManager(context, dao) }
     val asker by lazy { CategoryAsker(context, dao) }
@@ -41,6 +52,7 @@ class App : Application() {
             container.ledger.reclassifyOnce()
             container.ledger.labelOldCategories()
             container.ledger.matchRefunds()
+            container.alerts.evaluate()
         }
     }
 }
