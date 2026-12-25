@@ -15,6 +15,34 @@ data class PlanEntry(val tx: TransactionEntity, val amount: Long)
 /** Tiền đang giữ cho một khoản định kỳ chưa đóng; [setAside] là phần để ra cho kỳ 6 tháng, 1 năm. */
 data class PlanDue(val bill: MonthlyBillEntity, val amount: Long, val setAside: Boolean)
 
+/** Để dành, đầu tư, quỹ: tiền cất đi chứ không phải tiêu. */
+val PlanGroupEntity.buildsUp get() = isSavings || goalId != null ||
+    name.foldVietnamese().let { name -> listOf("DAU TU", "TIET KIEM", "QUY").any { containsWord(name, it) } }
+
+/** Giao dịch thuộc nhóm nào của kế hoạch; dùng chung cho Chia lương và Chi vào mục nào để hai danh sách luôn cùng nhóm. */
+class PlanPlacement(private val groups: List<PlanGroupEntity>, categories: List<CategoryEntity>, bills: List<MonthlyBillEntity>) {
+    private val groupIds = groups.map { it.id }.toSet()
+    private val groupOfCategory = categories.associate { c -> c.id to c.planGroupId?.takeIf { it in groupIds } }
+    private val billById = bills.associateBy { it.id }
+    private val feeGroup = MonthPlan.guessGroup("Khác", groups)?.id
+
+    fun billOf(tx: TransactionEntity): MonthlyBillEntity? = if (MonthlyBills.isPayment(tx)) billById[tx.billId] else null
+    fun groupOf(bill: MonthlyBillEntity): Long? = bill.planGroupId?.takeIf { it in groupIds } ?: groupOfCategory[bill.categoryId]
+
+    /**
+     * Tiền gửi tiết kiệm mặc định vào nhóm Tiết kiệm; người dùng chọn tay danh mục của một nhóm để dành khác (Quỹ ngắn hạn…)
+     * thì theo nhóm đó. Danh mục do từ khóa tự gắn thì bỏ qua.
+     */
+    fun savingGroupOf(tx: TransactionEntity): Long? =
+        groupOfCategory[tx.categoryId]?.takeIf { id -> tx.categorySource == CategorySource.MANUAL && groups.any { it.id == id && it.buildsUp } }
+            ?: groups.find { it.isSavings }?.id
+
+    /** Nhóm của một khoản chi hoặc phí chuyển khoản; null là khoản định kỳ khác hoặc chưa xếp. */
+    fun groupOf(tx: TransactionEntity): Long? = billOf(tx).let { bill ->
+        if (bill != null) groupOf(bill) else if (tx.type == TxType.TRANSFER) feeGroup else groupOfCategory[tx.categoryId]
+    }
+}
+
 /** Một khoản trong kế hoạch tháng. */
 data class PlanLine(
     val group: PlanGroupEntity,
@@ -34,8 +62,7 @@ data class PlanLine(
     val remaining get() = planned - used - due
 
     /** Để dành, đầu tư, quỹ: dùng hết phần được chia là đạt kế hoạch, không phải sắp hết tiền. */
-    val buildsUp get() = group.isSavings || group.goalId != null ||
-        group.name.foldVietnamese().let { name -> listOf("DAU TU", "TIET KIEM", "QUY").any { containsWord(name, it) } }
+    val buildsUp get() = group.buildsUp
 
     /** Mức cảnh báo của khoản chi được chia tiền; tiền đang giữ cho khoản định kỳ cũng coi như đã dùng. */
     val level get() = if (isFixed || buildsUp) BudgetCalculator.NONE else BudgetCalculator.level(used + due, planned)
@@ -71,6 +98,9 @@ data class MonthPlan(
     val returned: Long = 0,
 ) {
     val otherBills get() = otherBillsPaid + otherBillsDue
+
+    /** Phần của [otherBillsPaid] trả cho hóa đơn tháng trước: vẫn trừ vào lương tháng này, nhưng không phải là đã đóng cho tháng này. */
+    val otherLate get() = otherEntries.filter { MonthlyBills.isLate(it.tx, month.toIndex()) }.sumOf { it.amount }
     val fixedCost get() = lines.filter { it.isFixed }.sumOf(::fixedCostOf) + otherBills
     val fixedPaid get() = lines.filter { it.isFixed }.sumOf { it.used } + otherBillsPaid
 
@@ -129,17 +159,13 @@ data class MonthPlan(
         ): MonthPlan {
             val range = cycle.range(month, zone)
             val txs = all.filter { it.occurredAt in range }
-            val groupIds = groups.map { it.id }.toSet()
-            val groupOfCategory = categories.associate { c -> c.id to c.planGroupId?.takeIf { it in groupIds } }
-            val billById = bills.associateBy { it.id }
-            fun groupOf(bill: MonthlyBillEntity) = bill.planGroupId?.takeIf { it in groupIds } ?: groupOfCategory[bill.categoryId]
-            val savingsGroup = groups.find { it.isSavings }?.id
-            val feeGroup = guessGroup("Khác", groups)?.id
+            val placement = PlanPlacement(groups, categories, bills)
+            fun groupOf(bill: MonthlyBillEntity) = placement.groupOf(bill)
 
             val used = mutableMapOf<Long, Long>()
             var billsPaid = 0L
             var unassigned = 0L
-            var netSaving = 0L
+            val netSaving = mutableMapOf<Long?, Long>()
             var paidFromBefore = 0L
             val entries = mutableMapOf<Long, MutableList<PlanEntry>>()
             val billEntries = mutableListOf<PlanEntry>()
@@ -148,18 +174,18 @@ data class MonthPlan(
             txs.filterNot { it.needsReview }.forEach { tx ->
                 val amount = if (tx.type == TxType.SAVING) tx.amount else BudgetCalculator.spentOf(tx)
                 if (amount == 0L) return@forEach
-                val bill = if (MonthlyBills.isPayment(tx)) billById[tx.billId] else null
+                val bill = placement.billOf(tx)
                 if (bill != null && MonthlyBills.isPeriodic(bill)) return@forEach // Tính riêng bên dưới.
                 val group = when {
                     bill != null -> groupOf(bill)
                     tx.type == TxType.SAVING -> {
                         val signed = if (tx.direction == Direction.OUT) amount else -amount
-                        netSaving += signed
-                        entriesOf(savingsGroup, looseEntries) += PlanEntry(tx, signed)
+                        val into = placement.savingGroupOf(tx)
+                        netSaving.merge(into, signed, Long::plus)
+                        entriesOf(into, looseEntries) += PlanEntry(tx, signed)
                         return@forEach
                     }
-                    tx.type == TxType.TRANSFER -> feeGroup
-                    else -> groupOfCategory[tx.categoryId]
+                    else -> placement.groupOf(tx)
                 }
                 entriesOf(group, if (bill != null) billEntries else looseEntries) += PlanEntry(tx, amount)
                 if (group != null) used.merge(group, amount, Long::plus)
@@ -187,8 +213,10 @@ data class MonthPlan(
                 }
             }
             // Rút sổ gửi từ tháng trước không được tính thành "đã dùng" số âm.
-            val saved = netSaving.coerceAtLeast(0)
-            if (savingsGroup != null) used.merge(savingsGroup, saved, Long::plus) else unassigned += saved
+            netSaving.forEach { (group, net) ->
+                val saved = net.coerceAtLeast(0)
+                if (group != null) used.merge(group, saved, Long::plus) else unassigned += saved
+            }
 
             // Tháng đã qua thì chỉ còn số thật, không giữ chỗ nữa.
             val open = if (month < cycle.monthOf(today)) emptyList()

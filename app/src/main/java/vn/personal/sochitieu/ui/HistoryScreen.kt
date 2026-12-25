@@ -90,6 +90,8 @@ import vn.personal.sochitieu.domain.CategorySource
 import vn.personal.sochitieu.domain.Deduplicator
 import vn.personal.sochitieu.domain.Direction
 import vn.personal.sochitieu.domain.MonthPlan
+import vn.personal.sochitieu.domain.PlanPlacement
+import vn.personal.sochitieu.domain.buildsUp
 import vn.personal.sochitieu.domain.MonthlyBills
 import vn.personal.sochitieu.domain.ReportBuilder
 import vn.personal.sochitieu.domain.displayVnd
@@ -1229,6 +1231,21 @@ internal fun TransactionDetailSheet(
                             Hint(if (tx.direction == Direction.OUT) "Ghi riêng, không tính vào chi và hạn mức." else "Ghi riêng, không tính vào thu.")
                         }
                         Switch(tx.type == TxType.SAVING, { scope.launch { c.ledger.setSaving(tx.id, it) } })
+                    }
+                    if (tx.type == TxType.SAVING) {
+                        val groups by observe { it.observePlanGroups() }
+                        // Nhóm để dành khác được ghi bằng danh mục của nó, nên nhóm phải có ít nhất một danh mục.
+                        val options = groups.filter { g -> g.isSavings || (g.buildsUp && categories.any { it.planGroupId == g.id }) }
+                        if (options.size > 1) {
+                            val current = PlanPlacement(groups, categories, bills).savingGroupOf(tx)
+                            Spacer(Modifier.height(12.dp))
+                            Text(if (tx.direction == Direction.OUT) "Để dành vào" else "Rút từ", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Choices(options, options.find { it.id == current }, { it?.name.orEmpty() }, Modifier.padding(top = 6.dp)) { g ->
+                                val category = if (g == null || g.isSavings) null
+                                else categories.filter { it.planGroupId == g.id }.let { own -> own.find { it.name == g.name } ?: own.first() }
+                                scope.launch { c.ledger.setCategory(tx.id, category?.id) }
+                            }
+                        }
                     }
                 }
             }

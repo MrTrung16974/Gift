@@ -86,6 +86,9 @@ object MonthlyBills {
     /** Giao dịch có thực sự là một lần đóng: chuyển nội bộ giữ billId nhưng không được tính. */
     fun isPayment(tx: TransactionEntity) = tx.billId != null && tx.direction == Direction.OUT && (tx.type == TxType.EXPENSE || tx.type == TxType.SAVING)
 
+    /** Đóng trong tháng [month] nhưng cho một tháng trước đó. */
+    fun isLate(tx: TransactionEntity, month: Int) = isPayment(tx) && tx.billMonth != null && tx.billMonth < month
+
     fun keywords(bill: MonthlyBillEntity): List<String> =
         bill.keywords.split(',', '\n').map { it.foldVietnamese() }.filter { it.isNotEmpty() }
 

@@ -27,8 +27,11 @@ object ReportWorkbook {
             if (report.needsReview > 0) add(listOf(Text("${report.needsReview} giao dịch chưa xác nhận, chưa tính vào tổng")))
             add(emptyList())
             add(header("Mục chi", "Số tiền", "Tỷ lệ", "Số giao dịch", "Kỳ trước"))
-            report.items.forEach {
-                add(listOf(Text(it.name), Money(it.amount), Percent(it.amount.toDouble() / report.expense), Money(it.txs.size.toLong()), Money(it.previous)))
+            fun row(name: String, it: SpendItem) =
+                listOf(Text(name), Money(it.amount), Percent(it.amount.toDouble() / report.expense), Money(it.txs.size.toLong()), Money(it.previous))
+            report.shownItems.forEach { item ->
+                add(row(item.name, item))
+                item.parts.forEach { add(row("    ${it.name}", it)) }
             }
         }
         val byTime = listOf(header("Thời gian", "Thu", "Chi")) + report.buckets.map { listOf(Text(it.title), Money(it.income), Money(it.expense)) }

@@ -2,6 +2,7 @@ package vn.personal.sochitieu.domain
 
 import vn.personal.sochitieu.data.CategoryEntity
 import vn.personal.sochitieu.data.MonthlyBillEntity
+import vn.personal.sochitieu.data.PlanGroupEntity
 import vn.personal.sochitieu.data.TransactionEntity
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -76,12 +77,17 @@ data class SpendItem(
     val amount: Long,
     val previous: Long,
     val txs: List<TransactionEntity>,
+    /** Danh mục, khoản định kỳ nằm trong nhóm này; trống khi mục không phải là nhóm kế hoạch. */
+    val parts: List<SpendItem> = emptyList(),
 ) {
     val isUncategorized get() = key == NONE
 
     companion object {
         const val NONE = "none"
         const val FEE = "fee"
+        const val OTHER_BILLS = "gbills"
+        const val LATE_BILLS = "glate"
+        const val UNASSIGNED = "gnone"
     }
 }
 
@@ -126,7 +132,14 @@ data class PeriodReport(
     val banks: List<BankFlow> = emptyList(),
     /** Tiền trả dư hoặc hoàn tiền chưa gắn: không phải thu nhập nhưng vẫn là tiền vào. */
     val surplus: Long = 0,
+    /** Cùng tổng với [items] nhưng gom theo nhóm và thứ tự của Chia lương; trống khi chưa có kế hoạch. */
+    val planItems: List<SpendItem> = emptyList(),
+    /** Tiền để dành trong kỳ theo từng nhóm của Chia lương, đã bù phần rút; không nằm trong tổng chi. */
+    val savingItems: List<Pair<String, Long>> = emptyList(),
 ) {
+    /** Danh sách để hiện cho người dùng. */
+    val shownItems get() = planItems.ifEmpty { items }
+
     /** Tiền đã gửi tiết kiệm trừ tiền đã rút, không âm. */
     val setAside get() = Savings.setAside(savings)
     val net get() = income - expense - setAside + surplus
@@ -141,7 +154,7 @@ data class PeriodReport(
 
         fun build(
             period: ReportPeriod, everything: List<TransactionEntity>, categories: List<CategoryEntity>, bills: List<MonthlyBillEntity>,
-            today: LocalDate, zone: ZoneId, bank: Bank? = null,
+            today: LocalDate, zone: ZoneId, bank: Bank? = null, groups: List<PlanGroupEntity> = emptyList(),
         ): PeriodReport {
             val all = if (bank == null) everything else everything.filter { it.bank == bank }
             val range = period.range(zone)
@@ -164,6 +177,11 @@ data class PeriodReport(
                 bank = bank,
                 banks = bankFlows(txs),
                 surplus = Splits.surplus(range, everything, bank),
+                planItems = if (groups.isEmpty()) emptyList() else spendingByGroup(txs, previous, groups, categories, bills, period.month.toIndex().takeIf { period.kind == PeriodKind.MONTH }),
+                savingItems = PlanPlacement(groups, categories, bills).let { placement ->
+                    val byGroup = txs.filter { it.type == TxType.SAVING && !it.needsReview }.groupBy(placement::savingGroupOf)
+                    groups.sortedWith(compareBy({ it.position }, { it.id })).map { it.name to Savings.setAside(byGroup[it.id].orEmpty()) }.filter { it.second > 0 }
+                },
             )
         }
 
@@ -213,6 +231,41 @@ data class PeriodReport(
                     txs = list.sortedByDescending { it.occurredAt },
                 )
             }.sortedByDescending { it.amount }
+        }
+
+        /** Như [spending] nhưng gom theo nhóm của Chia lương; bên trong mỗi nhóm là từng khoản định kỳ và danh mục. */
+        fun spendingByGroup(
+            txs: List<TransactionEntity>, previous: List<TransactionEntity>, groups: List<PlanGroupEntity>,
+            categories: List<CategoryEntity>, bills: List<MonthlyBillEntity>, month: Int? = null,
+        ): List<SpendItem> {
+            val placement = PlanPlacement(groups, categories, bills)
+            val categoryById = categories.associateBy { it.id }
+            fun groupKey(t: TransactionEntity) = placement.groupOf(t)?.let { "g$it" }
+                ?: if (placement.billOf(t) == null) SpendItem.UNASSIGNED
+                else if (month != null && MonthlyBills.isLate(t, month)) SpendItem.LATE_BILLS else SpendItem.OTHER_BILLS
+            fun part(t: TransactionEntity): Pair<String, String> {
+                placement.billOf(t)?.let { return "b${it.id}" to it.name }
+                if (t.type == TxType.TRANSFER) return SpendItem.FEE to "Phí chuyển khoản"
+                return categoryById[t.categoryId]?.let { "c${it.id}" to it.name } ?: (SpendItem.NONE to "Chưa phân loại")
+            }
+            val before = previous.groupBy(::groupKey)
+            val now = txs.filter { BudgetCalculator.spentOf(it) > 0 }.groupBy(::groupKey)
+            val (fixed, flexible) = groups.sortedWith(compareBy({ it.position }, { it.id })).partition { it.fixedAmount != null }
+            fun rows(list: List<PlanGroupEntity>) = list.map { Triple("g${it.id}", it.name, it.fixedAmount != null) }
+            val order = rows(fixed) + Triple(SpendItem.OTHER_BILLS, "Khoản định kỳ khác", true) + Triple(SpendItem.LATE_BILLS, "Trả khoản tháng trước", true) + rows(flexible) +
+                Triple(SpendItem.UNASSIGNED, "Chưa xếp vào khoản nào", false)
+            return order.mapNotNull { (key, name, isBill) ->
+                val list = now[key] ?: return@mapNotNull null
+                val old = before[key].orEmpty()
+                val oldParts = old.groupBy { part(it).first }
+                val parts = list.groupBy(::part).map { (id, inside) ->
+                    SpendItem(
+                        key = id.first, name = id.second, isBill = id.first.startsWith("b"), amount = inside.sumOf(BudgetCalculator::spentOf),
+                        previous = oldParts[id.first].orEmpty().sumOf(BudgetCalculator::spentOf), txs = inside.sortedByDescending { it.occurredAt },
+                    )
+                }.sortedByDescending { it.amount }
+                SpendItem(key, name, isBill, parts.sumOf { it.amount }, old.sumOf(BudgetCalculator::spentOf), list.sortedByDescending { it.occurredAt }, parts)
+            }
         }
 
         /** Xem một ngày thì vẽ 7 ngày gần nhất; kỳ dài thì gộp theo tháng hoặc năm để cột còn đọc được. */

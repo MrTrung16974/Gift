@@ -5,8 +5,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import vn.personal.sochitieu.data.CategoryEntity
+import vn.personal.sochitieu.data.MonthlyBillEntity
 import vn.personal.sochitieu.data.TransactionEntity
+import vn.personal.sochitieu.domain.CategorySource
 import vn.personal.sochitieu.domain.Direction
+import vn.personal.sochitieu.domain.MonthPlan
 import vn.personal.sochitieu.domain.PeriodKind
 import vn.personal.sochitieu.domain.PeriodReport
 import vn.personal.sochitieu.domain.ReportBuilder
@@ -62,6 +65,67 @@ class PeriodReportTest {
         assertEquals(listOf(2L, 1L), r.items[1].txs.map { it.id })
         assertEquals(5_000_000L to 1, r.income to r.needsReview)
         assertNull(PeriodReport.percentChange(10, 0))
+    }
+
+    @Test fun planItemsUseTheSameGroupsAsTheMonthPlan() {
+        val groups = MonthPlan.DEFAULTS.mapIndexed { i, g -> g.copy(id = i + 1L) }
+        val categories = listOf(CategoryEntity(1, "Ăn uống", planGroupId = 2), CategoryEntity(2, "Hóa đơn", isBill = true))
+        fun bill(id: Long, name: String, group: Long?) = MonthlyBillEntity(id, name, 1, 5, categoryId = 2, startMonth = 0, planGroupId = group)
+        val bills = listOf(bill(1, "Tiền nhà", 1), bill(2, "Tiền điện", null), bill(3, "YouTube", 4))
+        fun paid(id: Long, amount: Long, billId: Long?) = tx(id, amount = amount, categoryId = 2).copy(billId = billId, billMonth = 24323)
+        val rows = listOf(
+            paid(11, 10_000_000, 1), paid(12, 800_000, 2), paid(13, 80_000, 3), paid(14, 10_000, null),
+            tx(15, amount = 1_448_000, categoryId = 1).copy(reimbursed = 905_000), tx(16, amount = 9_000_000, type = TxType.SAVING),
+            tx(17, amount = 500_000, type = TxType.TRANSFER, fee = 3_300),
+        )
+        val r = PeriodReport.build(period(PeriodKind.MONTH), rows, categories, bills, today, ZONE, groups = groups)
+        assertEquals(
+            listOf("Nhà" to 10_000_000L, "Khoản định kỳ khác" to 800_000L, "Thực phẩm" to 543_000L, "Giải trí cố định" to 80_000L, "Khác" to 3_300L, "Chưa xếp vào khoản nào" to 10_000L),
+            r.planItems.map { it.name to it.amount },
+        )
+        assertEquals(listOf("Tiền nhà", "Tiền điện", "Ăn uống", "YouTube", "Phí chuyển khoản", "Hóa đơn"), r.planItems.flatMap { it.parts }.map { it.name })
+        assertEquals(r.expense, r.planItems.sumOf { it.amount })
+        val plan = MonthPlan.build(YearMonth.of(2026, 12), rows, groups, categories, bills, today, ZONE)
+        val used = plan.lines.filter { !it.group.isSavings && it.used > 0 }.associate { it.group.name to it.used } +
+            mapOf("Khoản định kỳ khác" to plan.otherBillsPaid, "Chưa xếp vào khoản nào" to plan.unassigned)
+        assertEquals("từng dòng bằng Chia lương", used, r.planItems.associate { it.name to it.amount })
+        assertTrue(PeriodReport.build(period(PeriodKind.MONTH), rows, categories, bills, today, ZONE).planItems.isEmpty())
+    }
+
+    @Test fun lastMonthsBillPaidThisMonthIsNotThisMonthsBill() {
+        val groups = MonthPlan.DEFAULTS.mapIndexed { i, g -> g.copy(id = i + 1L) }
+        val bills = listOf(MonthlyBillEntity(1, "Tiền điện", 1_000_000, 28, startMonth = 24322))
+        val late = tx(1, amount = 813_832).copy(billId = 1, billMonth = 24322)
+        fun plan(vararg t: TransactionEntity) = MonthPlan.build(YearMonth.of(2026, 12), t.toList(), groups, emptyList(), bills, today, ZONE)
+        fun names(vararg t: TransactionEntity) = PeriodReport.build(period(PeriodKind.MONTH), t.toList(), emptyList(), bills, today, ZONE, groups = groups).planItems.map { it.name to it.amount }
+        val p = plan(late)
+        assertEquals("tháng này vẫn phải giữ tiền", listOf(813_832L, 813_832L, 1_000_000L), listOf(p.otherLate, p.otherBillsPaid, p.otherBillsDue))
+        assertEquals("tiền đã ra khỏi túi thì vẫn trừ", 813_832L, plan().left - p.left)
+        assertEquals(listOf("Trả khoản tháng trước" to 813_832L), names(late))
+        val now = late.copy(id = 2, amount = 900_000, billMonth = 24323)
+        assertEquals(listOf(813_832L, 0L), plan(late, now).let { listOf(it.otherLate, it.otherBillsDue) })
+        assertEquals(listOf("Khoản định kỳ khác" to 900_000L, "Trả khoản tháng trước" to 813_832L), names(late, now))
+    }
+
+    @Test fun depositsCanGoToTheShortTermFund() {
+        val groups = MonthPlan.DEFAULTS.mapIndexed { i, g -> g.copy(id = i + 1L) }
+        val categories = listOf(CategoryEntity(1, "Ăn uống", planGroupId = 2), CategoryEntity(2, "Quỹ ngắn hạn", planGroupId = 6))
+        val big = tx(1, amount = 6_547_739, type = TxType.SAVING)
+        val small = tx(2, amount = 3_164_688, type = TxType.SAVING)
+        fun check(vararg rows: TransactionEntity): Map<String, Long> {
+            val plan = MonthPlan.build(YearMonth.of(2026, 12), rows.toList(), groups, categories, emptyList(), today, ZONE)
+            val r = PeriodReport.build(period(PeriodKind.MONTH), rows.toList(), categories, emptyList(), today, ZONE, groups = groups)
+            val used = plan.lines.filter { it.used > 0 }.associate { it.group.name to it.used }
+            assertEquals("hai danh sách khớp nhau", used, r.savingItems.toMap())
+            assertEquals("không phải chi", 0L, r.expense)
+            return used
+        }
+        assertEquals(mapOf("Tiết kiệm" to 9_712_427L), check(big, small))
+        val toFund = small.copy(categoryId = 2, categorySource = CategorySource.MANUAL)
+        assertEquals(mapOf("Tiết kiệm" to 6_547_739L, "Quỹ ngắn hạn" to 3_164_688L), check(big, toFund))
+        assertEquals("rút từ quỹ", mapOf("Quỹ ngắn hạn" to 2_164_688L), check(toFund, toFund.copy(id = 3, direction = Direction.IN, amount = 1_000_000)))
+        assertEquals("từ khóa tự gắn thì không theo", mapOf("Tiết kiệm" to 3_164_688L), check(small.copy(categoryId = 2, categorySource = CategorySource.KEYWORD)))
+        assertEquals("nhóm chi thì không theo", mapOf("Tiết kiệm" to 3_164_688L), check(small.copy(categoryId = 1, categorySource = CategorySource.MANUAL)))
     }
 
     @Test fun bucketsMatchTheTotals() {

@@ -168,7 +168,7 @@ fun ReportScreen(modifier: Modifier) {
         if (kind != PeriodKind.CUSTOM) anchorDay = minOf(anchorDay, today.toEpochDay())
     }
 
-    val report = remember(txs, categories, bills, period, today, bank) { PeriodReport.build(period, txs, categories, bills, today, zone, bank) }
+    val report = remember(txs, categories, bills, groups, period, today, bank) { PeriodReport.build(period, txs, categories, bills, today, zone, bank, groups) }
     // Kế hoạch chỉ có nghĩa với trọn một tháng và mọi ngân hàng.
     val plan = remember(txs, groups, categories, bills, period, today, bank) {
         if (kind == PeriodKind.MONTH && bank == null && groups.isNotEmpty()) {
@@ -507,9 +507,10 @@ fun ReportScreen(modifier: Modifier) {
             if (report.items.isEmpty()) {
                 Hint("Chưa có khoản chi nào trong kỳ này.", Modifier.padding(vertical = 16.dp))
             } else {
-                Hint(listOfNotNull(changeFromBefore(report, today, hidden).takeIf { plan != null }, "Chạm vào một mục để xem từng khoản.").joinToString(". "))
+                Hint(listOfNotNull(changeFromBefore(report, today, hidden).takeIf { plan != null }, if (report.planItems.isEmpty()) "Chạm vào một mục để xem từng khoản." else "Cùng các nhóm với Chia lương; chạm để xem danh mục và từng khoản bên trong.").joinToString(". "))
                 Spacer(Modifier.height(14.dp))
                 SpendSection(report, categories, hidden, onOpen = { openTxId = it }) { tx, categoryId -> c.scope.launch { c.ledger.setCategory(tx, categoryId) } }
+                report.savingItems.forEach { (name, amount) -> SavingsAside(name, amount) }
                 if (plan != null) PlanVersusSpending(plan, report.expense)
             }
         }
@@ -874,7 +875,7 @@ private fun PeriodPicker(period: ReportPeriod, today: LocalDate, cycle: MonthCyc
 @Composable
 private fun SpendSection(report: PeriodReport, categories: List<CategoryEntity>, hidden: Boolean, onOpen: (Long) -> Unit, onCategory: (Long, Long) -> Unit) {
     val palette = LocalPalette.current
-    val items = report.items
+    val items = report.shownItems
     val visuals = items.map { categoryVisual(it.name, palette, it.isBill) }
     val total = items.sumOf { it.amount }.coerceAtLeast(1)
     var openKey by remember(report.period) { mutableStateOf<String?>(null) }
@@ -979,12 +980,51 @@ private fun SpendSection(report: PeriodReport, categories: List<CategoryEntity>,
                             enter = fadeIn() + expandVertically(),
                             exit = fadeOut() + shrinkVertically(),
                         ) {
-                            SpendDetails(item, categories, onOpen, onCategory)
+                            if (item.parts.isEmpty()) SpendDetails(item, categories, onOpen, onCategory)
+                            else Column {
+                                item.parts.forEach { part ->
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            part.name,
+                                            Modifier.weight(1f),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = visual.color,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        AmountText(part.amount, style = MaterialTheme.typography.labelLarge, color = visual.color, fontWeight = FontWeight.Bold)
+                                    }
+                                    SpendDetails(part, categories, onOpen, onCategory)
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/** Tiết kiệm có trong Chia lương nhưng không phải chi: hiện riêng để hai danh sách so được từng dòng. */
+@Composable
+private fun SavingsAside(name: String, amount: Long) {
+    val palette = LocalPalette.current
+    HorizontalDivider(Modifier.padding(vertical = 6.dp), color = palette.subtleDivider)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconSquircle(AppIcons.Savings, palette.income, size = 34.dp, iconSize = 16.dp)
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Hint("Để dành, không tính vào chi")
+        }
+        AmountText(amount, style = MaterialTheme.typography.titleSmall, color = palette.income, fontWeight = FontWeight.Bold)
     }
 }
 

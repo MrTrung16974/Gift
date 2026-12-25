@@ -32,14 +32,14 @@ class Goals(
 ) {
     private val groupOfCategory = categories.associate { it.id to it.planGroupId }
     private val billById = bills.associateBy { it.id }
-    private val savingsGroup = groups.find { it.isSavings }?.id
+    private val placement = PlanPlacement(groups, categories, bills)
 
     private class Flow(val groupId: Long, val at: Long, val amount: Long)
 
     private val flows = txs.filterNot { it.needsReview }.mapNotNull { tx ->
         val bill = if (MonthlyBills.isPayment(tx)) billById[tx.billId] else null
         val group = bill?.let { it.planGroupId ?: groupOfCategory[it.categoryId] } ?: when (tx.type) {
-            TxType.SAVING -> savingsGroup
+            TxType.SAVING -> placement.savingGroupOf(tx)
             TxType.EXPENSE -> groupOfCategory[tx.categoryId]
             else -> null
         } ?: return@mapNotNull null

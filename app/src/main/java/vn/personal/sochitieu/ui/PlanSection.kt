@@ -70,6 +70,9 @@ import vn.personal.sochitieu.data.MonthlyBillEntity
 import vn.personal.sochitieu.data.PlanGroupEntity
 import vn.personal.sochitieu.domain.BudgetCalculator
 import vn.personal.sochitieu.domain.MonthPlan
+import vn.personal.sochitieu.domain.toIndex
+import vn.personal.sochitieu.domain.monthText
+import vn.personal.sochitieu.domain.MonthlyBills
 import vn.personal.sochitieu.domain.PlanDue
 import vn.personal.sochitieu.domain.PlanEntry
 import vn.personal.sochitieu.domain.TxType
@@ -347,18 +350,32 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onOpen: (Long) -> Unit, 
                 onClick = { onOpen(line.group.id) },
             )
         }
-        if (plan.otherBills > 0) {
+        val late = plan.otherLate
+        if (plan.otherBills > late) {
             if (fixed.isNotEmpty()) HorizontalDivider(color = palette.subtleDivider)
             PlanRow(
                 name = "Khoản định kỳ khác",
                 icon = AppIcons.CalendarCheck,
                 accent = palette.categoryColors[5],
-                value = money(plan.otherBills),
-                done = plan.otherBillsPaid,
-                total = plan.otherBills,
-                detail = "Đã đóng ${money(plan.otherBillsPaid)}${countText(plan.otherEntries)}",
+                value = money(plan.otherBills - late),
+                done = plan.otherBillsPaid - late,
+                total = plan.otherBills - late,
+                detail = "Đã đóng ${money(plan.otherBillsPaid - late)}${countText(plan.otherEntries.filterNot { MonthlyBills.isLate(it.tx, plan.month.toIndex()) })}",
                 onClick = { onOpen(PLAN_OTHER_BILLS) },
                 note = if (plan.otherSetAside > 0) "Có ${money(plan.otherSetAside)} để dành cho kỳ 6 tháng, 1 năm" else null,
+            )
+        }
+        if (late > 0) {
+            HorizontalDivider(color = palette.subtleDivider)
+            PlanRow(
+                name = "Trả khoản tháng trước",
+                icon = AppIcons.CalendarCheck,
+                accent = palette.categoryColors[7],
+                value = money(late),
+                done = late,
+                total = late,
+                detail = "Hóa đơn tháng trước nhưng trả trong tháng này, nên vẫn trừ vào lương tháng này",
+                onClick = { onOpen(PLAN_OTHER_BILLS) },
             )
         }
         HorizontalDivider(Modifier.padding(vertical = 10.dp), color = palette.subtleDivider)
@@ -396,7 +413,7 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onOpen: (Long) -> Unit, 
     val activeFlexible = flexible.filter { it.planned > 0 || it.used > 0 || it.due > 0 }
     activeFlexible.forEachIndexed { idx, line ->
         val savings = line.group.isSavings
-        val spent = "${if (savings) "Đã để dành" else "Đã dùng"} ${money(line.used)}"
+        val spent = "${if (savings || line.entries.any { it.tx.type == TxType.SAVING }) "Đã để dành" else "Đã dùng"} ${money(line.used)}"
         val paidBack = line.entries.sumOf { minOf(it.tx.reimbursed, it.tx.amount) }
         val over = line.planned > 0 && line.remaining < 0 && !savings
         val alarm = when {
@@ -746,7 +763,7 @@ fun PlanEntriesSheet(
                 val isUncat = !isTransferFee && !isBillTx && !isSavingTx && tx.categoryId !in categoryNames
                 val reason = when {
                     isTransferFee -> "Phí chuyển khoản"
-                    isBillTx -> "Định kỳ: ${billNames[tx.billId]}"
+                    isBillTx -> "Định kỳ: ${billNames[tx.billId]} ${tx.billMonth?.let(::monthText).orEmpty()}".trim()
                     isSavingTx -> if (amount < 0) "Rút tiết kiệm" else "Gửi tiết kiệm"
                     else -> categoryNames[tx.categoryId] ?: "Chưa chọn mục"
                 }
