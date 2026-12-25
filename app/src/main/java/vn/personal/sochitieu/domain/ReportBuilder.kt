@@ -30,8 +30,10 @@ data class MonthlyOverview(
     val reviewCount: Int,
     /** Tiền đã gửi tiết kiệm trừ tiền đã rút, không âm. */
     val setAside: Long,
+    /** Tiền trả dư hoặc hoàn tiền chưa gắn: không phải thu nhập nhưng vẫn là tiền vào. */
+    val surplus: Long = 0,
 ) {
-    val net: Long get() = income - expense - setAside
+    val net: Long get() = income - expense - setAside + surplus
 
     /** Tỷ lệ tiết kiệm (% của thu), null nếu chưa có thu nhập trong tháng. */
     val savingsRate: Int? get() = if (income > 0) ((income - expense) * 100 / income).toInt() else null
@@ -84,6 +86,7 @@ object ReportBuilder {
             txCount = visibleCount,
             reviewCount = currentTxs.count { it.needsReview },
             setAside = Savings.setAside(currentTxs),
+            surplus = Splits.surplus(currentRange, all),
         )
     }
 }

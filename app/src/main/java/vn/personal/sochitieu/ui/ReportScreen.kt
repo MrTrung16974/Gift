@@ -473,6 +473,13 @@ fun ReportScreen(modifier: Modifier) {
                         }
                     }
 
+                    if (report.surplus > 0) {
+                        Text(
+                            "Chênh lệch gồm ${displayVnd(report.surplus, hidden)} trả dư, hoàn tiền chưa gắn.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.8f),
+                        )
+                    }
                     if (report.setAside > 0) {
                         Text(
                             "Chênh lệch đã trừ ${displayVnd(report.setAside, hidden)} gửi tiết kiệm.",

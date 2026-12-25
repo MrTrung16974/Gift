@@ -183,6 +183,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
     val allIncome = remember(txs) { txs.sumOf(ReportBuilder::incomeOf) }
     val allExpense = remember(txs) { txs.sumOf(BudgetCalculator::spentOf) }
     val allSetAside = remember(txs) { Savings.setAside(txs) }
+    val allSurplus = remember(txs) { Splits.surplus(null, txs) }
 
     // Bỏ dấu sẵn cả sổ ở luồng nền ngay khi mở ô tìm, để gõ không bị khựng.
     val foldedContent by produceState(emptyMap<Long, String>(), txs, searchOpen) {
@@ -277,7 +278,8 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
                 val shownExpense = if (allMonths) allExpense else monthlyOverview.expense
                 val shownIncome = if (allMonths) allIncome else monthlyOverview.income
                 val shownSetAside = if (allMonths) allSetAside else monthlyOverview.setAside
-                val shownNet = shownIncome - shownExpense - shownSetAside
+                val shownSurplus = if (allMonths) allSurplus else monthlyOverview.surplus
+                val shownNet = shownIncome - shownExpense - shownSetAside + shownSurplus
                 HeroBannerCard {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Row(
@@ -360,6 +362,13 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
                                 icon = if (shownNet >= 0) AppIcons.Sparkles else AppIcons.ArrowUpRight,
                                 accent = if (shownNet >= 0) Color(0xFFBAE6FD) else Color(0xFFFDA4AF),
                                 modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (shownSurplus > 0) {
+                            Text(
+                                "Chênh lệch gồm ${displayVnd(shownSurplus, LocalHideAmounts.current)} trả dư, hoàn tiền chưa gắn.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.78f),
                             )
                         }
                         if (shownSetAside > 0) {
@@ -553,6 +562,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
                                         category = tx.categoryId?.let(categoryMap::get),
                                         bill = if (MonthlyBills.isPayment(tx)) tx.billId?.let(billMap::get) else null,
                                         suggested = tx.id in suggested,
+                                        repaidCategory = tx.repaysId?.let(byId::get)?.categoryId?.let(categoryMap::get)?.name,
                                         onOpen = { openId = tx.id },
                                         onConfirm = { scope.launch { c.ledger.confirm(tx.id) } },
                                     )
@@ -896,6 +906,8 @@ private fun TransactionRow(
     category: CategoryEntity?,
     bill: MonthlyBillEntity?,
     suggested: Boolean,
+    /** Mục của khoản chi mà khoản tiền vào này trả lại. */
+    repaidCategory: String?,
     onOpen: () -> Unit,
     onConfirm: () -> Unit,
 ) {
@@ -963,7 +975,8 @@ private fun TransactionRow(
                     if (tx.reimbursed > 0) " · đã nhận ${displayVnd(tx.reimbursed, LocalHideAmounts.current)}" else ""
                 tx.type == TxType.EXPENSE && tx.people == 0 && tx.reimbursed >= tx.amount -> "Đã hoàn lại hết, không tính vào chi"
                 tx.reimbursed > 0 -> "Đã được trả lại ${displayVnd(tx.reimbursed, LocalHideAmounts.current)}"
-                Splits.isRepayment(tx) -> if (Refunds.isRefund(tx.content)) "Tiền hoàn lại, không tính vào thu nhập" else "Người khác trả lại, không tính vào thu nhập"
+                Splits.isRepayment(tx) -> if (tx.repaysId == null) "Tiền hoàn lại, đã cộng vào tiền còn lại · chạm để chọn khoản bị trừ"
+                    else "${if (Refunds.isRefund(tx.content)) "Tiền hoàn lại" else "Được trả lại"} · đã cộng lại vào ${repaidCategory?.let { "tiền $it" } ?: "khoản chi"}"
                 else -> null
             }
             if (status != null) {
@@ -979,6 +992,9 @@ private fun TransactionRow(
                 color = amountColor,
                 fontWeight = FontWeight.Bold,
             )
+            if (tx.type == TxType.EXPENSE && tx.reimbursed > 0) {
+                Hint("Thực chi ${displayVnd((tx.amount - tx.reimbursed).coerceAtLeast(0), LocalHideAmounts.current)}")
+            }
             if (tx.feeAmount > 0) {
                 Hint("Phí ${displayVnd(tx.feeAmount, LocalHideAmounts.current)}")
             }

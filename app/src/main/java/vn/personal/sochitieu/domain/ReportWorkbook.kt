@@ -19,6 +19,7 @@ object ReportWorkbook {
             add(emptyList())
             add(listOf(Text("Tổng thu"), Money(report.income)))
             add(listOf(Text("Tổng chi"), Money(report.expense, bold = true)))
+            if (report.surplus > 0) add(listOf(Text("Tiền trả dư, hoàn tiền chưa gắn"), Money(report.surplus)))
             add(listOf(Text("Chênh lệch (đã trừ tiền gửi tiết kiệm)"), Money(report.net)))
             add(listOf(Text("Gửi tiết kiệm (không tính vào chi)"), Money(report.savingsIn)))
             add(listOf(Text("Rút tiết kiệm (không tính vào thu)"), Money(report.savingsOut)))
@@ -68,6 +69,7 @@ object ReportWorkbook {
             add(emptyList())
             add(listOf(Text("Chi phí cố định"), percent(plan.fixedCost), Money(plan.fixedCost)))
             if (plan.fromExtra > 0) add(listOf(Text("Để dành từ thưởng, thu khác"), null, Money(plan.fromExtra)))
+            if (plan.returned != 0L) add(listOf(Text("Tiền trả lại, khác tháng hoặc trả dư"), null, Money(plan.returned)))
             add(listOf(Text("Số dư còn lại", bold = true), percent(plan.left), Money(plan.left, bold = true)))
         }
         return Xlsx.Sheet("Kế hoạch tháng", listOf(26, 10, 16, 16, 16, 16), rows, frozen = 1)

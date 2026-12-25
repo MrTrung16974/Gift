@@ -4,18 +4,23 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import vn.personal.sochitieu.data.CategoryRuleEntity
+import vn.personal.sochitieu.data.TransactionEntity
 import vn.personal.sochitieu.domain.Bank
 import vn.personal.sochitieu.domain.Categorizer
 import vn.personal.sochitieu.domain.Refunds
 import vn.personal.sochitieu.domain.BudgetCalculator
 import vn.personal.sochitieu.domain.Direction
+import vn.personal.sochitieu.domain.MonthCycle
 import vn.personal.sochitieu.domain.MonthPlan
+import vn.personal.sochitieu.domain.PeriodKind
 import vn.personal.sochitieu.domain.PeriodReport
 import vn.personal.sochitieu.domain.PlanIncome
 import vn.personal.sochitieu.domain.ReportBuilder
+import vn.personal.sochitieu.domain.ReportPeriod
 import vn.personal.sochitieu.domain.Splits
 import vn.personal.sochitieu.domain.TransferMatcher
 import vn.personal.sochitieu.domain.TxType
+import vn.personal.sochitieu.domain.toIndex
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -129,5 +134,42 @@ class SplitsTest {
         assertEquals("vượt quá cả thưởng", 8_000_000L to 8_000_000L, left(salary, bonus, deposit(20_000_000)))
         assertEquals("không có thưởng", 0L to 8_000_000L, left(salary, deposit(12_000_000)))
         assertEquals("tiền trả lại không phải thu", 30_000_000L to 0L, plan(salary, income(6, 250_000, "tra tien").copy(repaysId = 9)))
+    }
+
+    @Test fun everyRepaymentIsSpendableExactlyOnce() {
+        val groups = MonthPlan.DEFAULTS.mapIndexed { i, g -> g.copy(id = i + 1L) }
+        val today = LocalDate.of(2026, 12, 25)
+        // Tháng 1 bắt đầu 25/12, bữa ăn 24/12 còn thuộc tháng 12.
+        val payday = MonthCycle(26, mapOf(YearMonth.of(2027, 1).toIndex() to today))
+        val meal = dinner.copy(occurredAt = at("2026-12-24T19:00:00"))
+        fun back(id: Long, amount: Long, day: String, content: String = "tra tien an", to: Long? = 1) =
+            tx(id, direction = Direction.IN, amount = amount, time = at("${day}T20:00:00"), content = content).copy(repaysId = to)
+        /** Tiền còn được tiêu tăng thêm ở tháng 12 và tháng 1 nhờ [returns]. */
+        fun gain(cycle: MonthCycle, vararg returns: TransactionEntity): Pair<Long, Long> {
+            fun lefts(rows: List<TransactionEntity>): List<Long> {
+                val fixed = Splits.repair(rows).associateBy { it.id }
+                val all = rows.map { fixed[it.id] ?: it }
+                return listOf(YearMonth.of(2026, 12), YearMonth.of(2027, 1)).map { MonthPlan.build(it, all, groups, emptyList(), emptyList(), today, ZONE, cycle).left }
+            }
+            val (before, after) = lefts(listOf(meal)) to lefts(listOf(meal) + returns)
+            return after[0] - before[0] to after[1] - before[1]
+        }
+        assertEquals("cùng tháng", 250_000L to 0L, gain(MonthCycle(), back(2, 250_000, "2026-12-25")))
+        assertEquals("nhận ở tháng lương mới", 0L to 250_000L, gain(payday, back(2, 250_000, "2026-12-25")))
+        assertEquals("mỗi tháng một phần", 250_000L to 250_000L, gain(payday, back(2, 250_000, "2026-12-24"), back(3, 250_000, "2026-12-25")))
+        assertEquals("trả dư", 1_200_000L to 0L, gain(MonthCycle(), back(2, 1_200_000, "2026-12-25")))
+        assertEquals("trả dư, khác tháng", 900_000L to 300_000L, gain(payday, back(2, 900_000, "2026-12-24"), back(3, 300_000, "2026-12-25")))
+        assertEquals("hoàn tiền chưa gắn", 0L to 80_000L, gain(payday, back(2, 80_000, "2026-12-25", "hoan tien", null)))
+    }
+
+    @Test fun surplusCountsInTheNetAndUnsplitExpensesCanBePicked() {
+        val rows = listOf(dinner, paid(2, 1_200_000).copy(repaysId = 1), paid(3, 80_000, Bank.TIMO, "hoan tien"))
+        val all = rows.map { t -> Splits.repair(rows).find { it.id == t.id } ?: t }
+        val december = YearMonth.of(2026, 12)
+        assertEquals("tiền thật tăng 200 nghìn và 80 nghìn", 280_000L, ReportBuilder.monthlyOverview(december, all, ZONE).net)
+        fun net(bank: Bank?) = PeriodReport.build(ReportPeriod.of(PeriodKind.MONTH, LocalDate.of(2026, 12, 1)), all, emptyList(), emptyList(), LocalDate.of(2026, 12, 25), ZONE, bank).net
+        assertEquals(listOf(280_000L, 200_000L, 80_000L), listOf(net(null), net(Bank.MB), net(Bank.TIMO)))
+        val lunch = tx(5, amount = 300_000, content = "an trua")
+        assertEquals("chưa chia trước vẫn chọn được", listOf(5L), Splits.recentExpenses(paid(9, 100_000), listOf(lunch, lunch.copy(id = 6, reimbursed = 300_000))).map { it.id })
     }
 }

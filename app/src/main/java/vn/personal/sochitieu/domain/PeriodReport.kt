@@ -124,10 +124,12 @@ data class PeriodReport(
     val bank: Bank? = null,
     /** Từng ngân hàng có giao dịch trong kỳ. */
     val banks: List<BankFlow> = emptyList(),
+    /** Tiền trả dư hoặc hoàn tiền chưa gắn: không phải thu nhập nhưng vẫn là tiền vào. */
+    val surplus: Long = 0,
 ) {
     /** Tiền đã gửi tiết kiệm trừ tiền đã rút, không âm. */
     val setAside get() = Savings.setAside(savings)
-    val net get() = income - expense - setAside
+    val net get() = income - expense - setAside + surplus
     val fileName get() = period.fileName + if (bank == null) "" else "-${bank.name.lowercase()}"
     val title get() = period.label + if (bank == null) "" else " · ${bank.label}"
     val savingsIn get() = savings.filter { it.direction == Direction.OUT }.sumOf { it.amount }
@@ -161,6 +163,7 @@ data class PeriodReport(
                 txs = txs,
                 bank = bank,
                 banks = bankFlows(txs),
+                surplus = Splits.surplus(range, everything, bank),
             )
         }
 

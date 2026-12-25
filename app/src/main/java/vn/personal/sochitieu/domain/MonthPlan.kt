@@ -67,6 +67,8 @@ data class MonthPlan(
     val lastDay: LocalDate = month.atEndOfMonth(),
     /** Phần của các lần đóng kỳ dài được trả bằng tiền đã để ra từ những tháng trước, nên không nằm trong số đã dùng. */
     val paidFromBefore: Long = 0,
+    /** Tiền trả lại phải cộng thêm (hoặc bớt, khi âm) vì nhận khác tháng với khoản chi, trả dư hay chưa gắn; xem [Splits.carried]. */
+    val returned: Long = 0,
 ) {
     val otherBills get() = otherBillsPaid + otherBillsDue
     val fixedCost get() = lines.filter { it.isFixed }.sumOf(::fixedCostOf) + otherBills
@@ -82,7 +84,7 @@ data class MonthPlan(
     val fromExtra get() = minOf(otherIncome, lines.filter { it.group.isSavings && !it.isFixed }.sumOf { (-it.remaining).coerceAtLeast(0) })
 
     /** Còn được dùng, sau khi đã giữ chỗ cho mọi khoản cố định và khoản sắp phải đóng. */
-    val left get() = pool - flexibleUsed - flexibleDue + fromExtra
+    val left get() = pool - flexibleUsed - flexibleDue + fromExtra + returned
 
     /** Phần của [left] theo kế hoạch là để dành, đầu tư, quỹ nhưng chưa chuyển đi. */
     val toSave get() = lines.filter { it.buildsUp && !it.isFixed }.sumOf { it.remaining.coerceAtLeast(0) }
@@ -221,6 +223,7 @@ data class MonthPlan(
                 unassignedEntries = newestFirst(looseEntries),
                 lastDay = cycle.end(month),
                 paidFromBefore = paidFromBefore,
+                returned = Splits.carried(range, all),
             )
             val shares = share(draft.pool, draft.lines.map { if (it.isFixed) 0 else it.group.percent })
             return draft.copy(lines = draft.lines.mapIndexed { i, line -> if (line.isFixed) line else line.copy(planned = shares[i]) })

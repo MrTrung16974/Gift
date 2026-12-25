@@ -32,6 +32,41 @@ object Splits {
         all.filter { remaining(it) > 0 && it.occurredAt <= income.occurredAt + DAY }
             .sortedWith(compareByDescending<TransactionEntity> { looksLike(income.amount, it) }.thenByDescending { it.occurredAt })
 
+    /** Để chọn tay khi khoản chi chưa được chia trước: các khoản chi 45 ngày gần đây chưa được trả hết, mới nhất trước. */
+    fun recentExpenses(income: TransactionEntity, all: List<TransactionEntity>): List<TransactionEntity> =
+        all.filter { it.type == TxType.EXPENSE && it.reimbursed < it.amount && income.occurredAt - it.occurredAt in -DAY..Refunds.LOOK_BACK }
+            .sortedByDescending { it.occurredAt }
+
+    /** Một khoản tiền trả lại: [applied] làm khoản chi giảm, [surplus] là phần không có khoản chi nào để trừ. */
+    private class Returned(val income: TransactionEntity, val expense: TransactionEntity?, val applied: Long, val surplus: Long)
+
+    private fun returned(all: List<TransactionEntity>): List<Returned> {
+        val expenses = all.filter { it.type == TxType.EXPENSE }.associateBy { it.id }
+        val room = mutableMapOf<Long, Long>()
+        return all.filter { isRepayment(it) && !it.needsReview }.sortedWith(compareBy({ it.occurredAt }, { it.id })).mapNotNull { tx ->
+            if (tx.repaysId == null) return@mapNotNull Returned(tx, null, 0, tx.amount)
+            val expense = expenses[tx.repaysId] ?: return@mapNotNull null
+            val applied = minOf(tx.amount, room[expense.id] ?: expense.amount)
+            room[expense.id] = (room[expense.id] ?: expense.amount) - applied
+            Returned(tx, expense, applied, tx.amount - applied)
+        }
+    }
+
+    /** Tiền trả lại không làm giảm được khoản chi nào (trả dư, hoặc hoàn tiền chưa gắn), tính vào ngày nhận. */
+    fun surplus(range: TimeRange?, all: List<TransactionEntity>, bank: Bank? = null): Long =
+        returned(all).filter { (range == null || it.income.occurredAt in range) && (bank == null || it.income.bank == bank) }.sumOf { it.surplus }
+
+    /**
+     * Phải cộng thêm vào tiền còn được tiêu của tháng [range] để mỗi khoản trả lại được tính đúng một lần, ở tháng nhận tiền:
+     * cộng tiền nhận trong tháng mà không làm giảm chi của tháng, trừ phần đã làm giảm chi nhưng nhận ở tháng khác.
+     */
+    fun carried(range: TimeRange, all: List<TransactionEntity>): Long = returned(all).sumOf { r ->
+        val received = r.income.occurredAt in range
+        val applied = if (r.expense == null || r.expense.needsReview) 0 else r.applied
+        val reduces = r.expense != null && r.expense.occurredAt in range
+        (if (received) r.surplus else 0) + (if (received && !reduces) applied else if (reduces && !received) -applied else 0)
+    }
+
     /** Các khoản tiền vào có thể là người khác trả cho [expense]. */
     fun repaymentsFor(expense: TransactionEntity, all: List<TransactionEntity>): List<TransactionEntity> =
         all.filter {

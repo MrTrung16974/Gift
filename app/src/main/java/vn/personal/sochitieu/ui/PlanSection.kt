@@ -201,6 +201,16 @@ fun PlanHero(plan: MonthPlan, needsReview: Int, today: LocalDate? = null) = Hero
                         if (plan.waiting > 0) "Đang chờ người khác trả lại ${displayVnd(plan.waiting, hidden)}" else null,
                     ).joinToString("\n").ifEmpty { null },
                 )
+                if (plan.returned != 0L) {
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                    HeroRow(
+                        label = "Tiền trả lại",
+                        amount = kotlin.math.abs(plan.returned),
+                        sign = if (plan.returned > 0) "+" else "−",
+                        color = if (plan.returned > 0) Color(0xFF6EE7B7) else Color.White,
+                        detail = if (plan.returned > 0) "Trả cho khoản chi tháng khác, trả dư hoặc hoàn tiền" else "Nhận ở tháng khác nên tính vào tháng đó",
+                    )
+                }
                 if (plan.flexibleDue > 0) {
                     HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
                     HeroRow(
@@ -387,6 +397,7 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onOpen: (Long) -> Unit, 
     activeFlexible.forEachIndexed { idx, line ->
         val savings = line.group.isSavings
         val spent = "${if (savings) "Đã để dành" else "Đã dùng"} ${money(line.used)}"
+        val paidBack = line.entries.sumOf { minOf(it.tx.reimbursed, it.tx.amount) }
         val over = line.planned > 0 && line.remaining < 0 && !savings
         val alarm = when {
             line.level == BudgetCalculator.NONE -> null
@@ -415,6 +426,7 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onOpen: (Long) -> Unit, 
             total = line.planned,
             detail = if (line.planned > 0) "$spent / ${money(line.planned)}" else "$spent, khoản này không được chia tiền",
             note = listOfNotNull(
+                if (paidBack > 0) "Đã cộng lại ${money(paidBack)} người khác trả" else null,
                 if (line.due > 0) "Đang giữ ${money(line.due)} cho khoản định kỳ" else null,
                 if (savings && plan.fromExtra > 0) "Trong đó ${money(plan.fromExtra)} lấy từ thưởng, thu khác" else null,
             ).joinToString("\n").ifEmpty { null },

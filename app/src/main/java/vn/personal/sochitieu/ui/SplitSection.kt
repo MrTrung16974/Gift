@@ -268,12 +268,12 @@ fun IncomeCard(tx: TransactionEntity, all: List<TransactionEntity>) = GlassCard 
 
     if (picking) {
         val options = remember(tx, all) {
-            (Splits.waitingFor(tx, all) + if (refund) Refunds.candidates(tx, all).take(20) else emptyList()).distinctBy { it.id }
+            (Splits.waitingFor(tx, all) + (if (refund) Refunds.candidates(tx, all).take(20) else emptyList()) + Splits.recentExpenses(tx, all).take(30)).distinctBy { it.id }
         }
         PickDialog(
             title = "Trả lại cho khoản nào?",
             options = options,
-            empty = "Chưa có khoản chi nào đang chờ trả lại. Mở khoản chi đó, chọn số người chia trước.",
+            empty = "Không có khoản chi nào trong 45 ngày trước khoản tiền này.",
             onClose = { picking = false },
             waiting = { Splits.remaining(it) },
         ) {
