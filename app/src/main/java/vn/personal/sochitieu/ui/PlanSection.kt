@@ -417,9 +417,11 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onOpen: (Long) -> Unit, 
     val activeFlexible = flexible.filter { it.planned > 0 || it.used > 0 || it.due > 0 }
     activeFlexible.forEachIndexed { idx, line ->
         val savings = line.group.isSavings
-        val spent = "${if (savings || line.entries.any { it.tx.type == TxType.SAVING }) "Đã để dành" else "Đã dùng"} ${money(line.used)}"
+        // Để dành, đầu tư, quỹ: vượt phần được chia là tốt, nên hiện xanh.
+        val buildsUp = line.buildsUp
+        val spent = "${if (buildsUp) "Đã để dành" else "Đã dùng"} ${money(line.used)}"
         val paidBack = line.entries.sumOf { minOf(it.tx.reimbursed, it.tx.amount) }
-        val over = line.planned > 0 && line.remaining < 0 && !savings
+        val over = line.planned > 0 && line.remaining < 0 && !buildsUp
         val alarm = when {
             line.level == BudgetCalculator.NONE -> null
             line.remaining < 0 -> "ĐÃ VƯỢT"
@@ -430,7 +432,7 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onOpen: (Long) -> Unit, 
         if (idx > 0 && alarm == null && !prevHadAlarm) HorizontalDivider(color = palette.subtleDivider)
         val visual = if (savings) CategoryVisual(AppIcons.Savings, palette.income)
         else categoryVisual(line.group.name, palette)
-        val savingsDone = savings && line.planned > 0 && line.remaining <= 0
+        val savingsDone = buildsUp && line.planned > 0 && line.remaining <= 0
 
         PlanRow(
             name = line.group.name,
@@ -439,8 +441,8 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onOpen: (Long) -> Unit, 
             value = when {
                 line.planned == 0L -> money(line.used + line.due)
                 over -> "vượt ${money(-line.remaining)}"
-                savingsDone -> "✓ Đã đủ"
-                savings -> "cần thêm ${money(line.remaining)}"
+                savingsDone -> if (line.remaining < 0) "✓ vượt ${money(-line.remaining)}" else "✓ Đã đủ"
+                buildsUp -> "cần thêm ${money(line.remaining)}"
                 else -> "còn ${money(line.remaining)}"
             },
             done = line.used + line.due,
@@ -628,6 +630,7 @@ fun PlanEntriesSheet(
     plan: MonthPlan, key: Long, categories: List<CategoryEntity>, bills: List<MonthlyBillEntity>,
     onOpenTx: (Long) -> Unit, onClose: () -> Unit,
 ) {
+    val container = rememberContainer()
     val hidden = LocalHideAmounts.current
     val palette = LocalPalette.current
     val line = plan.lines.find { it.group.id == key }
@@ -695,11 +698,11 @@ fun PlanEntriesSheet(
                     // Thẻ tóm tắt tiến độ của khoản (khi có định mức chia)
                     if (line != null && line.planned > 0) {
                         val isAlarm = line.level != BudgetCalculator.NONE
-                        val isOver = line.remaining < 0 && !line.group.isSavings
+                        val isOver = line.remaining < 0 && !line.buildsUp
                         val accent = when {
                             isAlarm -> palette.alarm
                             isOver -> palette.critical
-                            line.group.isSavings && line.remaining <= 0 -> palette.income
+                            line.buildsUp && line.remaining <= 0 -> palette.income
                             else -> headerVisual.color
                         }
                         val done = line.used + line.due
@@ -720,15 +723,15 @@ fun PlanEntriesSheet(
                                         AmountText(line.planned, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     }
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Hint(if (line.group.isSavings) "Đã để dành" else "Đã dùng")
+                                        Hint(if (line.buildsUp) "Đã để dành" else "Đã dùng")
                                         AmountText(line.used, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     }
                                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Hint(if (isOver) "Vượt" else if (line.group.isSavings && line.remaining <= 0) "Đạt" else "Còn lại")
+                                        Hint(if (line.remaining < 0) "Vượt" else if (!line.buildsUp) "Còn lại" else if (line.remaining == 0L) "Đã đủ" else "Cần thêm")
                                         AmountText(
                                             amount = kotlin.math.abs(line.remaining),
                                             style = MaterialTheme.typography.titleSmall,
-                                            color = if (isOver || isAlarm) accent else if (line.group.isSavings && line.remaining <= 0) palette.income else MaterialTheme.colorScheme.onSurface,
+                                            color = if (isOver || isAlarm) accent else if (line.buildsUp && line.remaining <= 0) palette.income else MaterialTheme.colorScheme.onSurface,
                                             fontWeight = FontWeight.Bold,
                                         )
                                     }
@@ -751,7 +754,7 @@ fun PlanEntriesSheet(
                     }
 
                     EntriesHeader(
-                        title = if (line?.group?.isSavings == true) "Đã để dành" else "Đã chi",
+                        title = if (line?.buildsUp == true) "Đã để dành" else "Đã chi",
                         count = entries.size,
                         total = entries.sumOf { it.amount },
                     )
@@ -829,6 +832,33 @@ fun PlanEntriesSheet(
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                                 modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Tiền gửi mặc định vào Tiết kiệm: cho chuyển sang quỹ này ngay tại đây.
+            val deposits = if (line == null || !line.buildsUp || line.group.isSavings) emptyList()
+            else plan.lines.filter { it.group.isSavings }.flatMap { it.entries }.filter { it.amount > 0 && it.tx.type == TxType.SAVING }
+            if (line != null && deposits.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(6.dp))
+                    EntriesHeader("Tiền gửi đang ở Tiết kiệm", deposits.size, deposits.sumOf { it.amount })
+                    Hint("Khoản nào là gửi cho ${line.group.name} thì bấm chuyển sang.")
+                }
+                items(deposits, key = { "deposit_${it.tx.id}" }) { (tx, amount) ->
+                    GlassCard(shape = RoundedCornerShape(18.dp), contentPadding = 12.dp) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                AmountText(amount, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(tx.content.ifBlank { "Không có nội dung" }, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Hint("${dateTimeText(tx.occurredAt)} · ${tx.bank.label}")
+                            }
+                            StatusPill(
+                                text = "Chuyển vào đây",
+                                color = MaterialTheme.colorScheme.primary,
+                                onClick = { container.scope.launch { container.ledger.setSavingGroup(tx.id, line.group.id) } },
                             )
                         }
                     }

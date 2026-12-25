@@ -713,6 +713,21 @@ class Ledger(
         Unit
     }
 
+    /** Tiền gửi [id] để dành vào nhóm [groupId]; nhóm chưa có danh mục thì dùng danh mục cùng tên, không có nữa thì tạo. */
+    suspend fun setSavingGroup(id: Long, groupId: Long) = change {
+        val tx = dao.transaction(id)?.takeIf { it.type == TxType.SAVING } ?: return@change
+        val group = dao.planGroups().find { it.id == groupId } ?: return@change
+        val categoryId = if (group.isSavings) null else {
+            val categories = dao.categories()
+            fun CategoryEntity.sameName() = name.foldVietnamese() == group.name.foldVietnamese()
+            val own = categories.filter { it.planGroupId == groupId }
+            (own.find { it.sameName() } ?: own.firstOrNull())?.id
+                ?: categories.find { it.planGroupId == null && it.sameName() }?.also { dao.setCategoryPlanGroup(listOf(it.id), groupId) }?.id
+                ?: dao.insert(CategoryEntity(name = group.name, planGroupId = groupId))
+        }
+        dao.update(withPayee(tx).copy(categoryId = categoryId, categorySource = sourceOf(categoryId)))
+    }
+
     /** Chọn từ nút trên thông báo: người dùng đã thấy số tiền, nên coi như xác nhận luôn. */
     suspend fun pickCategory(id: Long, categoryId: Long) = change {
         val tx = dao.transaction(id) ?: return@change
