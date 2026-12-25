@@ -15,6 +15,8 @@ class FixedCosts(groups: List<PlanGroupEntity>, categories: List<CategoryEntity>
     private val fixedGroups = groups.filter { it.fixedAmount != null }.map { it.id }.toSet()
     private val fixedCategories = categories.filter { it.isBill || it.planGroupId in fixedGroups }.map { it.id }.toSet()
 
+    fun isFixedCategory(categoryId: Long?) = categoryId != null && categoryId in fixedCategories
+
     fun isFixed(tx: TransactionEntity) = tx.type == TxType.EXPENSE &&
         (placement.billOf(tx) != null || tx.categoryId in fixedCategories)
 

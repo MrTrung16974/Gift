@@ -15,6 +15,7 @@ import vn.personal.sochitieu.data.OwnAccountEntity
 import vn.personal.sochitieu.domain.Bank
 import vn.personal.sochitieu.domain.BudgetCalculator
 import vn.personal.sochitieu.domain.BudgetPeriod
+import vn.personal.sochitieu.domain.MonthCycle
 import vn.personal.sochitieu.domain.Categorizer
 import vn.personal.sochitieu.domain.Csv
 import vn.personal.sochitieu.domain.Deduplicator
@@ -135,6 +136,77 @@ class DomainTest {
 
     @Test fun levels() =
         assertEquals(listOf(0, 1, 1, 2), listOf(79L, 80L, 99L, 100L).map { BudgetCalculator.level(it, 100) })
+
+    @Test fun budgetSnapshotsSplitIncludedExcludedAndTrackPaceAndPreviousPeriod() {
+        val groups = listOf(PlanGroupEntity(1, "Nhà", fixedAmount = 10_000_000), PlanGroupEntity(2, "Ăn uống", percent = 30))
+        val categories = listOf(
+            CategoryEntity(1, "Tiền nhà", planGroupId = 1),
+            CategoryEntity(2, "Ăn uống", planGroupId = 2),
+        )
+        val fixed = FixedCosts(groups, categories, emptyList())
+        assertTrue(fixed.isFixedCategory(1))
+        assertFalse(fixed.isFixedCategory(2))
+
+        val budgets = listOf(
+            BudgetEntity(1, BudgetPeriod.MONTH, null, 10_000_000),
+            BudgetEntity(2, BudgetPeriod.MONTH, 2, 3_000_000),
+        )
+        val txs = listOf(
+            // Kỳ hiện tại (tháng 12/2026): ngày 5/12 là ngày thứ 5 / 31
+            tx(1, amount = 5_000_000, categoryId = 1, time = at("2026-12-02T09:00:00")), // cố định, bị bỏ qua
+            tx(2, amount = 1_500_000, categoryId = 2, time = at("2026-12-03T12:00:00")),
+            tx(3, amount = 2_000_000, categoryId = 2, time = at("2026-12-05T18:00:00")),
+            tx(4, amount = 300_000, categoryId = null, time = at("2026-12-04T10:00:00")),
+            // Kỳ trước (tháng 11/2026)
+            tx(5, amount = 2_500_000, categoryId = 2, time = at("2026-11-15T12:00:00")),
+            tx(6, amount = 5_000_000, categoryId = 1, time = at("2026-11-02T09:00:00")), // cố định kỳ trước, bỏ qua
+        )
+        val today = LocalDate.of(2026, 12, 5)
+        val snaps = BudgetCalculator.snapshots(budgets, txs, today, ZONE, MonthCycle(), fixed)
+
+        val total = snaps[0]
+        assertEquals(3_800_000L, total.spent)
+        assertEquals(5_000_000L, total.leftOut)
+        assertEquals(2_500_000L, total.previousSpent)
+        assertEquals(listOf(3L, 4L, 2L), total.entries.map { it.tx.id })
+        assertEquals(listOf(1L), total.excludedEntries.map { it.tx.id })
+        assertEquals(31, total.totalDays)
+        assertEquals(5, total.elapsedDays)
+        assertEquals(27, total.daysLeft)
+        assertEquals(BudgetCalculator.NONE, total.level)
+        assertTrue("38% ở ngày 5/31 là chi nhanh hơn lịch", total.isFastPace)
+        assertEquals(8_000_000L, total.alertThreshold)
+
+        val food = snaps[1]
+        assertEquals(3_500_000L, food.spent)
+        assertEquals(-500_000L, food.remaining)
+        assertEquals(BudgetCalculator.EXCEEDED, food.level)
+        assertFalse("đã vượt mức thì không gắn nhãn nhịp nhanh nữa", food.isFastPace)
+        assertEquals(2_500_000L, food.previousSpent)
+    }
+
+    @Test fun previousPeriodIsComparedOverTheSameNumberOfDays() {
+        val txs = listOf(
+            tx(1, amount = 2_000_000, time = at("2026-12-03T09:00:00")),
+            tx(2, amount = 1_000_000, time = at("2026-11-05T23:59:00")), tx(3, amount = 5_000_000, time = at("2026-11-06T00:00:00")),
+        )
+        fun on(day: LocalDate, rows: List<vn.personal.sochitieu.data.TransactionEntity> = txs) = BudgetCalculator.snapshots(
+            listOf(BudgetEntity(1, BudgetPeriod.MONTH, null, 10_000_000)), rows, day, ZONE, MonthCycle(), FixedCosts(emptyList(), emptyList(), emptyList()),
+        ).single().let { Triple(it.previousSpentToDate, it.previousUntil, it.previousSpent) }
+        assertEquals(Triple(1_000_000L, LocalDate.of(2026, 11, 5), 6_000_000L), on(LocalDate.of(2026, 12, 5)))
+        assertEquals("tháng trước ngắn hơn", LocalDate.of(2026, 11, 30), on(LocalDate.of(2026, 12, 31)).second)
+        val lastOfJanuary = listOf(tx(4, amount = 700_000, time = at("2027-01-31T10:00:00")))
+        assertEquals("hết tháng 2 thì so trọn tháng 1", Triple(700_000L, LocalDate.of(2027, 1, 31), 700_000L), on(LocalDate.of(2027, 2, 28), lastOfJanuary))
+    }
+
+    @Test fun previousRangeFollowsCustomMonthCycle() {
+        val cycle = MonthCycle(startDay = 26) // Tháng 1 = 26/12 – 25/1; Tháng 12 = 26/11 – 25/12
+        val today = LocalDate.of(2026, 12, 28) // thuộc Tháng 1/2027
+        val current = BudgetCalculator.range(BudgetPeriod.MONTH, today, ZONE, cycle)
+        val prev = BudgetCalculator.previousRange(BudgetPeriod.MONTH, today, ZONE, cycle)
+        assertEquals(at("2026-12-26T00:00:00") to at("2027-01-26T00:00:00"), current.start to current.end)
+        assertEquals(at("2026-11-26T00:00:00") to at("2026-12-26T00:00:00"), prev.start to prev.end)
+    }
 
     // Gắn nhãn
     @Test fun longerKeywordWinsAndPartialWordsDoNotMatch() {
