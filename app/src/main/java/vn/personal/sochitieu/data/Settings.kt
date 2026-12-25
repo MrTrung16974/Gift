@@ -80,23 +80,30 @@ class Settings(context: Context) {
         displayNameState.value = clean
     }
 
-    private val monthCycleState = MutableStateFlow(
-        MonthCycle(
-            prefs.getInt("month_start_day", 1).coerceIn(1, 31),
-            prefs.getStringSet("month_starts", null).orEmpty().associate { it.substringBefore('=').toInt() to LocalDate.parse(it.substringAfter('=')) },
-        ),
+    private fun readCycle(prefix: String) = MonthCycle(
+        prefs.getInt("${prefix}month_start_day", 1).coerceIn(1, 31),
+        prefs.getStringSet("${prefix}month_starts", null).orEmpty().associate { it.substringBefore('=').toInt() to LocalDate.parse(it.substringAfter('=')) },
     )
+
+    private fun writeCycle(prefix: String, cycle: MonthCycle) = prefs.edit {
+        putInt("${prefix}month_start_day", cycle.startDay)
+        putStringSet("${prefix}month_starts", cycle.exceptions.map { (month, date) -> "$month=$date" }.toSet())
+    }
+
+    private val monthCycleState = MutableStateFlow(readCycle(""))
 
     /** Tháng bắt đầu từ ngày nào, kể cả những tháng lệch thường lệ. */
     val monthCycle: StateFlow<MonthCycle> = monthCycleState
 
     fun setMonthCycle(cycle: MonthCycle) {
-        prefs.edit {
-            putInt("month_start_day", cycle.startDay)
-            putStringSet("month_starts", cycle.exceptions.map { (month, date) -> "$month=$date" }.toSet())
-        }
+        writeCycle("", cycle)
         monthCycleState.value = cycle
     }
+
+    /** Tháng của các lần đóng định kỳ trong sổ đang ghi theo cách chia nào; khác [monthCycle] thì Ledger.syncBillMonths phải chuyển. */
+    var billCycle: MonthCycle
+        get() = readCycle("bill_")
+        set(v) = writeCycle("bill_", v)
 
     private val hideAmountsState = MutableStateFlow(prefs.getBoolean("hide_amounts", false))
     val hideAmounts: StateFlow<Boolean> = hideAmountsState

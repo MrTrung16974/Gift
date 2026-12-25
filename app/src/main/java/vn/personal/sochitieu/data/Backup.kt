@@ -42,11 +42,11 @@ data class BackupData(
     val reclassifiedVersion: Int = 0,
     /** Có từ phiên bản 10. */
     val goals: List<GoalEntity> = emptyList(),
-    /** Có từ phiên bản 12; null thì giữ cài đặt đang có trên máy. */
+    /** Có từ phiên bản 12; null thì giữ cài đặt đang có trên máy. Từ phiên bản 13, tháng của các lần đóng định kỳ ghi theo cách chia này. */
     val monthStartDay: Int? = null,
     val monthStarts: Map<Int, String> = emptyMap(),
 ) {
-    companion object { const val VERSION = 12 }
+    companion object { const val VERSION = 13 }
 }
 
 @OptIn(ExperimentalSerializationApi::class)
@@ -111,6 +111,7 @@ class Backup(private val context: Context, private val db: AppDatabase, private 
                 db.withTransaction { replaceAll(data) }
                 settings.reclassifiedVersion = data.reclassifiedVersion
                 if (cycle != null) settings.setMonthCycle(cycle)
+                settings.billCycle = if (cycle != null && data.version >= 13) cycle else MonthCycle()
                 val keep = data.receipts.map { it.fileName }.toSet()
                 receipts.dir.listFiles()?.filter { it.name !in keep }?.forEach { it.delete() }
             }

@@ -600,14 +600,32 @@ fun PlanEntriesSheet(
     val name: String
     val entries: List<PlanEntry>
     val dues: List<PlanDue>
+    val headerVisual: CategoryVisual
     when {
-        line != null -> { name = line.group.name; entries = line.entries; dues = line.dues }
-        key == PLAN_OTHER_BILLS -> { name = "Khoản định kỳ khác"; entries = plan.otherEntries; dues = plan.otherDues }
-        key == PLAN_UNASSIGNED -> { name = "Chưa xếp vào khoản nào"; entries = plan.unassignedEntries; dues = emptyList() }
+        line != null -> {
+            name = line.group.name
+            entries = line.entries
+            dues = line.dues
+            headerVisual = if (line.group.isSavings) CategoryVisual(AppIcons.Savings, palette.income)
+            else categoryVisual(line.group.name, palette, isBill = line.isFixed)
+        }
+        key == PLAN_OTHER_BILLS -> {
+            name = "Khoản định kỳ khác"
+            entries = plan.otherEntries
+            dues = plan.otherDues
+            headerVisual = CategoryVisual(AppIcons.CalendarCheck, palette.categoryColors[5])
+        }
+        key == PLAN_UNASSIGNED -> {
+            name = "Chưa xếp vào khoản nào"
+            entries = plan.unassignedEntries
+            dues = emptyList()
+            headerVisual = CategoryVisual(AppIcons.AlertTriangle, palette.warning)
+        }
         else -> return
     }
     val categoryNames = remember(categories) { categories.associate { it.id to it.name } }
     val billNames = remember(bills) { bills.associate { it.id to it.name } }
+    val savingColor = palette.categoryColors[6]
 
     ModalBottomSheet(
         onDismissRequest = onClose,
@@ -618,50 +636,189 @@ fun PlanEntriesSheet(
         LazyColumn(
             Modifier.fillMaxWidth().navigationBarsPadding(),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
-                Text(name, style = MaterialTheme.typography.headlineSmall)
-                Hint("Tháng ${plan.month.monthValue}/${plan.month.year} · chạm vào giao dịch để xem hoặc đổi mục")
-                Spacer(Modifier.height(14.dp))
-                EntriesHeader(if (line?.group?.isSavings == true) "Đã để dành" else "Đã chi", entries.size, entries.sumOf { it.amount })
-                if (entries.isEmpty()) Hint("Chưa có giao dịch nào trong tháng.", Modifier.padding(vertical = 8.dp))
-            }
-            items(entries, key = { it.tx.id }) { (tx, amount) ->
-                HorizontalDivider(color = palette.subtleDivider)
-                Row(
-                    Modifier.fillMaxWidth().clickable(onClickLabel = "Xem giao dịch") { onOpenTx(tx.id) }.padding(vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(tx.content.ifBlank { "Không có nội dung" }, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Hint("${dateTimeText(tx.occurredAt)} · ${tx.bank.label}")
-                        // Vì sao giao dịch nằm ở đây.
-                        val reason = when {
-                            tx.type == TxType.TRANSFER -> "Phí chuyển khoản"
-                            tx.billId != null && tx.billId in billNames -> "Khoản định kỳ: ${billNames[tx.billId]}"
-                            tx.type == TxType.SAVING -> if (amount < 0) "Rút tiết kiệm" else "Gửi tiết kiệm"
-                            else -> "Mục: ${categoryNames[tx.categoryId] ?: "chưa chọn"}"
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconSquircle(headerVisual.icon, headerVisual.color, size = 42.dp, iconSize = 20.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(name, style = MaterialTheme.typography.headlineSmall)
+                            Hint("Tháng ${plan.month.monthValue}/${plan.month.year} · chạm giao dịch để xem hoặc đổi mục")
                         }
-                        Hint(reason)
-                        if (kotlin.math.abs(amount) != tx.amount) Hint("Chỉ tính một phần của giao dịch ${displayVnd(tx.amount, hidden)}")
                     }
-                    AmountText(kotlin.math.abs(amount), prefix = if (amount < 0) "−" else "", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+
+                    // Thẻ tóm tắt tiến độ của khoản (khi có định mức chia)
+                    if (line != null && line.planned > 0) {
+                        val isAlarm = line.level != BudgetCalculator.NONE
+                        val isOver = line.remaining < 0 && !line.group.isSavings
+                        val accent = when {
+                            isAlarm -> palette.alarm
+                            isOver -> palette.critical
+                            line.group.isSavings && line.remaining <= 0 -> palette.income
+                            else -> headerVisual.color
+                        }
+                        val done = line.used + line.due
+                        val frac by animateFloatAsState(
+                            targetValue = (done.toFloat() / line.planned).coerceIn(0f, 1f),
+                            animationSpec = tween(650, easing = FastOutSlowInEasing),
+                            label = "entries_summary_bar",
+                        )
+                        GlassCard(
+                            containerColor = if (isAlarm) palette.criticalContainer.copy(alpha = if (palette.isDark) 0.55f else 0.78f) else palette.cardSurface,
+                            borderColor = if (isAlarm) palette.alarm else palette.cardBorder,
+                            contentPadding = 14.dp,
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Hint(if (line.isFixed) "Dự định" else "Được chia")
+                                        AmountText(line.planned, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    }
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Hint(if (line.group.isSavings) "Đã để dành" else "Đã dùng")
+                                        AmountText(line.used, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    }
+                                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Hint(if (isOver) "Vượt" else if (line.group.isSavings && line.remaining <= 0) "Đạt" else "Còn lại")
+                                        AmountText(
+                                            amount = kotlin.math.abs(line.remaining),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (isOver || isAlarm) accent else if (line.group.isSavings && line.remaining <= 0) palette.income else MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                                Box(
+                                    Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(999.dp)).background(palette.track),
+                                ) {
+                                    if (frac > 0f) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth(frac.coerceAtLeast(0.03f))
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.78f), accent))),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    EntriesHeader(
+                        title = if (line?.group?.isSavings == true) "Đã để dành" else "Đã chi",
+                        count = entries.size,
+                        total = entries.sumOf { it.amount },
+                    )
+                    if (entries.isEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, palette.cardBorder),
+                        ) {
+                            Hint("Chưa có giao dịch nào trong tháng này.", Modifier.fillMaxWidth().padding(16.dp))
+                        }
+                    }
                 }
             }
+
+            items(entries, key = { it.tx.id }) { (tx, amount) ->
+                val isTransferFee = tx.type == TxType.TRANSFER
+                val isBillTx = tx.billId != null && tx.billId in billNames
+                val isSavingTx = tx.type == TxType.SAVING
+                val isUncat = !isTransferFee && !isBillTx && !isSavingTx && tx.categoryId !in categoryNames
+                val reason = when {
+                    isTransferFee -> "Phí chuyển khoản"
+                    isBillTx -> "Định kỳ: ${billNames[tx.billId]}"
+                    isSavingTx -> if (amount < 0) "Rút tiết kiệm" else "Gửi tiết kiệm"
+                    else -> categoryNames[tx.categoryId] ?: "Chưa chọn mục"
+                }
+                val (rowIcon, rowTint) = when {
+                    isTransferFee -> AppIcons.SwapHorizontal to palette.transfer
+                    isSavingTx -> AppIcons.Savings to savingColor
+                    isBillTx -> AppIcons.CalendarCheck to palette.categoryColors[5]
+                    else -> categoryVisual(categoryNames[tx.categoryId], palette).let { it.icon to it.color }
+                }
+
+                GlassCard(
+                    shape = RoundedCornerShape(18.dp),
+                    contentPadding = 12.dp,
+                    onClick = { onOpenTx(tx.id) },
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconSquircle(rowIcon, rowTint, size = 36.dp, iconSize = 17.dp)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                tx.content.ifBlank { "Không có nội dung" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Hint("${dateTimeText(tx.occurredAt)} · ${tx.bank.label}")
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                StatusPill(
+                                    text = reason,
+                                    color = if (isUncat) palette.warning else rowTint,
+                                    background = if (isUncat) palette.warningContainer else rowTint.copy(alpha = if (palette.isDark) 0.18f else 0.11f),
+                                )
+                            }
+                            if (kotlin.math.abs(amount) != tx.amount) {
+                                Hint("Chỉ tính một phần của giao dịch ${displayVnd(tx.amount, hidden)}")
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            AmountText(
+                                amount = kotlin.math.abs(amount),
+                                prefix = if (amount < 0) "−" else "",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (amount < 0) palette.income else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
             if (dues.isNotEmpty()) {
                 item {
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(6.dp))
                     EntriesHeader("Chưa đóng, đang giữ tiền", dues.size, dues.sumOf { it.amount })
                 }
                 items(dues, key = { "due_${it.bill.id}" }) { due ->
-                    HorizontalDivider(color = palette.subtleDivider)
-                    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(due.bill.name, style = MaterialTheme.typography.bodyMedium)
-                            Hint(if (due.setAside) "Để ra tháng này cho kỳ ${due.bill.everyMonths} tháng" else "Hạn ngày ${due.bill.dueDay} · sửa ở tab Định kỳ")
+                    GlassCard(shape = RoundedCornerShape(18.dp), contentPadding = 12.dp) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconSquircle(
+                                icon = if (due.setAside) AppIcons.Savings else AppIcons.CalendarCheck,
+                                tint = if (due.setAside) savingColor else MaterialTheme.colorScheme.primary,
+                                size = 36.dp,
+                                iconSize = 17.dp,
+                            )
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(due.bill.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Hint(if (due.setAside) "Để ra tháng này cho kỳ ${due.bill.everyMonths} tháng" else "Hạn ngày ${due.bill.dueDay} · sửa ở tab Định kỳ")
+                            }
+                            AmountText(due.amount, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         }
-                        AmountText(due.amount, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -671,11 +828,13 @@ fun PlanEntriesSheet(
 
 @Composable
 private fun EntriesHeader(title: String, count: Int, total: Long) = Row(
-    Modifier.fillMaxWidth().padding(bottom = 6.dp),
-    horizontalArrangement = Arrangement.spacedBy(10.dp),
+    Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
-    Text("$title ($count)", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+    Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+    StatusPill("$count", MaterialTheme.colorScheme.primary)
+    Spacer(Modifier.weight(1f))
     AmountText(kotlin.math.abs(total), prefix = if (total < 0) "−" else "", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 }
 

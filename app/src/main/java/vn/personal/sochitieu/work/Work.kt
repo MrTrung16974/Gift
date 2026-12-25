@@ -111,7 +111,7 @@ class DailyReportWorker(context: Context, params: WorkerParameters) : CoroutineW
                 add("Hạn mức $name/${b.period.label.lowercase()}: " + if (left >= 0) "còn ${left * 100 / b.limitAmount}%" else "vượt ${formatVnd(-left)}")
             }
             val today = LocalDate.now(zone)
-            MonthlyBills.needingAttention(c.dao.bills(), all, today).forEach {
+            MonthlyBills.needingAttention(c.dao.bills(), all, today, c.settings.monthCycle.value).forEach {
                 add("${it.bill.name}: ${MonthlyBills.dueText(it.due, today)}, khoảng ${formatVnd(it.bill.expectedAmount)}")
             }
             if (late > 0) add("Chi thêm sau báo cáo trước: ${formatVnd(late)}")

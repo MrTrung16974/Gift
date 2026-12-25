@@ -40,13 +40,16 @@ data class MonthCycle(
     fun nearestStart(date: LocalDate): YearMonth =
         (-1L..2L).map(YearMonth.from(date)::plusMonths).minBy { abs(ChronoUnit.DAYS.between(usualStart(it), date)) }
 
+    /** Mọi tháng đều là tháng dương lịch. */
+    val isPlain get() = startDay == 1 && exceptions.isEmpty()
+
     fun isCalendar(month: YearMonth) = start(month) == month.atDay(1) && end(month) == month.atEndOfMonth()
 
     /** "26/12 – 25/1"; null khi trùng tháng dương lịch. */
     fun daysText(month: YearMonth): String? = if (isCalendar(month)) null else "${dayMonth(start(month))} – ${dayMonth(end(month))}"
 
-    /** Lần đến hạn (tháng dương lịch) của khoản định kỳ rơi vào [month]; mỗi tháng luôn có đúng một lần. */
-    fun billMonth(dueDay: Int, month: YearMonth): Int = month.toIndex() + when {
+    /** Ngày [dueDay] của tháng [month] nằm ở tháng dương lịch nào, tính lệch so với [month]: 28 của tháng 1 (26/12 – 25/1) là 28/12, tức −1. */
+    fun dueOffset(dueDay: Int): Int = when {
         startsInPreviousMonth -> if (dueDay >= startDay) -1 else 0
         else -> if (dueDay.coerceAtLeast(1) >= startDay) 0 else 1
     }

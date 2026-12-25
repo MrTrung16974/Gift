@@ -166,7 +166,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
     val totalReviewCount = remember(txs) { txs.count { it.needsReview } }
     val waiting = remember(txs) { txs.sumOf(Splits::remaining) }
     val waitingCount = remember(txs) { txs.count { Splits.remaining(it) > 0 } }
-    val attentionBills = remember(bills, txs, today) { MonthlyBills.needingAttention(bills, txs, today) }
+    val attentionBills = remember(bills, txs, today, cycle) { MonthlyBills.needingAttention(bills, txs, today, cycle) }
 
     val todayExpense = remember(txs, today) {
         val r = dayRange(today, zone)
@@ -285,12 +285,22 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                if (allMonths) "Tổng chi tiêu toàn thời gian" else "Chi tiêu tháng ${monthText(selectedMonth)}" + (cycle.daysText(viewedMonth)?.let { " ($it)" } ?: ""),
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                color = Color.White.copy(alpha = 0.85f),
-                            )
+                            Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    if (allMonths) "Tổng chi tiêu toàn thời gian" else "Chi tiêu tháng ${monthText(selectedMonth)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White.copy(alpha = 0.88f),
+                                )
+                                if (!allMonths) {
+                                    cycle.daysText(viewedMonth)?.let { rangeText ->
+                                        Text(
+                                            "Chu kỳ $rangeText",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.72f),
+                                        )
+                                    }
+                                }
+                            }
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
                                 color = Color.White.copy(alpha = 0.16f),

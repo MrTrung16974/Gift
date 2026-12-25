@@ -46,7 +46,6 @@ import vn.personal.sochitieu.domain.parser.ParserRegistry
 import vn.personal.sochitieu.domain.toIndex
 import vn.personal.sochitieu.domain.toLocalDate
 import vn.personal.sochitieu.work.Work
-import java.time.YearMonth
 import java.time.ZoneId
 
 /** Nơi duy nhất ghi giao dịch. Mọi thay đổi chạy tuần tự rồi tính lại cảnh báo. */
@@ -459,7 +458,22 @@ class Ledger(
 
     private suspend fun billMonthFor(tx: TransactionEntity, bill: MonthlyBillEntity): Int? {
         val paid = dao.transactionsOfBill(bill.id).filter { it.id != tx.id && MonthlyBills.isPayment(it) }.mapNotNull { it.billMonth }.toSet()
-        return MonthlyBills.monthFor(bill, tx.occurredAt.toLocalDate(ZoneId.systemDefault()), paid)
+        return MonthlyBills.monthFor(bill, tx.occurredAt.toLocalDate(ZoneId.systemDefault()), paid, settings.monthCycle.value)
+    }
+
+    /** Ngày bắt đầu tháng đã đổi thì chuyển các lần đóng định kỳ sang đúng tháng; không đổi thì không làm gì. */
+    suspend fun syncBillMonths() {
+        if (settings.billCycle == settings.monthCycle.value) return
+        change {
+            val cycle = settings.monthCycle.value
+            dao.bills().forEach { bill ->
+                val txs = dao.transactionsOfBill(bill.id)
+                val (moved, months) = MonthlyBills.moveTo(cycle, settings.billCycle, bill, txs, ZoneId.systemDefault())
+                if (moved != bill) dao.upsert(moved)
+                txs.forEach { tx -> months[tx.id]?.let { dao.update(tx.copy(billMonth = it)) } }
+            }
+            settings.billCycle = cycle
+        }
     }
 
     /** Lưu khoản hàng tháng rồi dò lại các giao dịch đã có; lựa chọn tay của người dùng được giữ nguyên. */
@@ -486,7 +500,7 @@ class Ledger(
     /** @param month null = tự chọn tháng. bill null = không phải khoản hàng tháng. */
     suspend fun setBill(txId: Long, bill: MonthlyBillEntity?, month: Int? = null) = change {
         val tx = dao.transaction(txId) ?: return@change
-        val target = bill?.let { month ?: billMonthFor(tx, it) ?: YearMonth.from(tx.occurredAt.toLocalDate(ZoneId.systemDefault())).toIndex() }
+        val target = bill?.let { month ?: billMonthFor(tx, it) ?: settings.monthCycle.value.monthOf(tx.occurredAt.toLocalDate(ZoneId.systemDefault())).toIndex() }
         dao.update(
             tx.copy(
                 billId = bill?.id, billMonth = target, billManual = true, categoryId = bill?.categoryId ?: tx.categoryId,

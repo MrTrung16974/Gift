@@ -48,6 +48,7 @@ class App : Application() {
         Work.ensureScheduled(this, container.settings)
         container.scope.launch {
             container.ledger.seedCategories()
+            container.ledger.syncBillMonths()
             container.ledger.settlePending()
             container.ledger.reclassifyOnce()
             container.ledger.labelOldCategories()

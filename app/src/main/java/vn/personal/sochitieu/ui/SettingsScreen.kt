@@ -292,7 +292,8 @@ private fun Root(open: (Page) -> Unit) {
     GlassCard {
         SettingRow(
             title = "Ngày bắt đầu tháng",
-            detail = "Đặt theo ngày nhận lương; tháng nào lệch thì chỉnh riêng",
+            detail = if (cycle.exceptions.isEmpty()) "Đặt theo ngày nhận lương; tháng nào lệch thì chỉnh riêng"
+            else "Đặt theo ngày nhận lương · ${cycle.exceptions.size} tháng chỉnh riêng",
             icon = AppIcons.CalendarCheck,
             onClick = { editingStart = true },
         ) {
@@ -939,7 +940,7 @@ private fun BackupPage() {
     restoreFrom?.let { uri ->
         SecretDialog("Khôi phục dữ liệu", "Toàn bộ dữ liệu hiện có trong app sẽ được thay thế bằng bản sao lưu.", min = 1, digits = false, repeat = false, onClose = { restoreFrom = null }) {
             restoreFrom = null
-            run("Đã khôi phục dữ liệu thành công.") { c.backup.restore(uri, it.toCharArray()); c.ledger.seedCategories(); c.ledger.reclassifyOnce(); c.ledger.matchRefunds(); c.alerts.evaluate() }
+            run("Đã khôi phục dữ liệu thành công.") { c.backup.restore(uri, it.toCharArray()); c.ledger.seedCategories(); c.ledger.syncBillMonths(); c.ledger.reclassifyOnce(); c.ledger.matchRefunds(); c.alerts.evaluate() }
         }
     }
 }

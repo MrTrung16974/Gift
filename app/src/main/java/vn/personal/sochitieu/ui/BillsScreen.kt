@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import vn.personal.sochitieu.data.CategoryEntity
 import vn.personal.sochitieu.data.MonthlyBillEntity
@@ -74,7 +75,6 @@ import vn.personal.sochitieu.domain.monthOf
 import vn.personal.sochitieu.domain.monthText
 import vn.personal.sochitieu.domain.toIndex
 import java.time.LocalDate
-import java.time.YearMonth
 
 @Composable
 fun BillsScreen(modifier: Modifier) {
@@ -87,12 +87,13 @@ fun BillsScreen(modifier: Modifier) {
     val categories by observe { it.observeCategories() }
 
     val today = LocalDate.now()
-    val current = YearMonth.from(today).toIndex()
-    var month by rememberSaveable { mutableIntStateOf(current) }
+    val cycle by c.settings.monthCycle.collectAsStateWithLifecycle()
+    val current = cycle.monthOf(today).toIndex()
+    var month by rememberSaveable(cycle) { mutableIntStateOf(current) }
     var editing by remember { mutableStateOf<MonthlyBillEntity?>(null) }
     var paying by remember { mutableStateOf<BillStatus?>(null) }
 
-    val list = remember(bills, txs, month, today) { MonthlyBills.statuses(bills, month, txs, today) }
+    val list = remember(bills, txs, month, today, cycle) { MonthlyBills.statuses(bills, month, txs, today, cycle = cycle) }
     val open = list.filter { it.isOpen }
     // Khoản theo kỳ dài chưa đến tháng đóng: vẫn hiện, nhưng không nằm trong số phải đóng tháng này.
     val payable = list.filter { it.state != BillState.SETTING_ASIDE }
@@ -128,7 +129,10 @@ fun BillsScreen(modifier: Modifier) {
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Tháng ${monthText(month)}", style = MaterialTheme.typography.titleMedium)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Tháng ${monthText(month)}", style = MaterialTheme.typography.titleMedium)
+                            cycle.daysText(monthOf(month))?.let { Hint(it) }
+                        }
                         if (month != current) {
                             Spacer(Modifier.size(8.dp))
                             Surface(
@@ -360,7 +364,8 @@ private fun BillStatusCard(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            "Th${ym.monthValue}",
+                            // Đã đóng thì ghi tháng được đóng; chưa thì ghi đúng ngày đến hạn trên lịch.
+                            "Th${if (status.state == BillState.PAID) ym.monthValue else status.due.monthValue}",
                             style = MaterialTheme.typography.labelSmall,
                             color = accent.copy(alpha = 0.85f),
                         )

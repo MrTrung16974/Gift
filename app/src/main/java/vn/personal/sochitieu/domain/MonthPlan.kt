@@ -166,12 +166,11 @@ data class MonthPlan(
             }
             // Khoản đóng theo kỳ dài: các tháng trước đã để ra một phần, nên tháng đóng chỉ tính phần còn lại.
             bills.filter(MonthlyBills::isPeriodic).forEach { bill ->
-                val billMonth = cycle.billMonth(bill.dueDay, month)
                 val payments = all.filter { it.billId == bill.id && MonthlyBills.isPayment(it) && !it.needsReview }
-                payments.groupBy { MonthlyBills.dueOf(bill, it) ?: billMonth }.forEach { (due, list) ->
+                payments.groupBy { MonthlyBills.dueOf(bill, it) ?: month.toIndex() }.forEach { (due, list) ->
                     val now = list.filter { it.occurredAt in range }.sumOf { it.amount - it.reimbursed }
                     val earlier = list.filter { it.occurredAt < range.start }.sumOf { it.amount - it.reimbursed }
-                    val covered = (MonthlyBills.savedBefore(bill, due, billMonth) - earlier).coerceAtLeast(0)
+                    val covered = (MonthlyBills.savedBefore(bill, due, month.toIndex()) - earlier).coerceAtLeast(0)
                     val charge = (now - covered).coerceAtLeast(0)
                     paidFromBefore += now - charge
                     val group = groupOf(bill)
@@ -191,11 +190,11 @@ data class MonthPlan(
 
             // Tháng đã qua thì chỉ còn số thật, không giữ chỗ nữa.
             val open = if (month < cycle.monthOf(today)) emptyList()
-            else MonthlyBills.statusesIn(month, cycle, bills.filterNot(MonthlyBills::isPeriodic), all, today, zone).filter { it.state != BillState.PAID }
+            else MonthlyBills.statuses(bills.filterNot(MonthlyBills::isPeriodic), month.toIndex(), all, today, zone, cycle).filter { it.state != BillState.PAID }
             val due = open.groupBy { groupOf(it.bill) }.mapValues { (_, list) -> list.sumOf { it.bill.expectedAmount } }
 
             // Tiền để ra thì tháng đã qua cũng tính, vì lần đóng sau này được trừ đi đúng số đó.
-            fun setAsideOf(bill: MonthlyBillEntity) = MonthlyBills.setAside(bill, cycle.billMonth(bill.dueDay, month), all, zone, cycle)
+            fun setAsideOf(bill: MonthlyBillEntity) = MonthlyBills.setAside(bill, month.toIndex(), all, zone, cycle)
             val setAside = bills.filter(MonthlyBills::isPeriodic).groupBy(::groupOf)
                 .mapValues { (_, list) -> list.sumOf(::setAsideOf) }
             val dues = (open.map { PlanDue(it.bill, it.bill.expectedAmount, setAside = false) } +

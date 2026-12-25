@@ -107,6 +107,7 @@ import vn.personal.sochitieu.domain.SpendItem
 import vn.personal.sochitieu.domain.Xlsx
 import vn.personal.sochitieu.domain.displayVnd
 import vn.personal.sochitieu.domain.formatVndCompact
+import vn.personal.sochitieu.domain.toIndex
 import vn.personal.sochitieu.domain.toLocalDate
 import vn.personal.sochitieu.domain.typeLabel
 import java.io.OutputStream
@@ -182,7 +183,7 @@ fun ReportScreen(modifier: Modifier) {
     }
     val split = remember(report) { MonthlyBills.split(report.txs) }
     val unpaid = remember(txs, bills, period, today) {
-        if (kind == PeriodKind.MONTH && bank == null) MonthlyBills.statusesIn(period.month, cycle, bills, txs, today, zone).filter { it.isOpen } else emptyList()
+        if (kind == PeriodKind.MONTH && bank == null) MonthlyBills.statuses(bills, period.month.toIndex(), txs, today, zone, cycle).filter { it.isOpen } else emptyList()
     }
 
     /** Ghi file người dùng vừa chọn chỗ lưu; [body] chạy ở luồng nền. */
@@ -282,25 +283,86 @@ fun ReportScreen(modifier: Modifier) {
         Choices(listOf<Bank?>(null) + banks, bank, { it?.label ?: "Tất cả" }) { bank = it }
 
         // Kỳ đang xem: lùi, tiến, hoặc chạm để chọn ngày
+        val shortTitle = when (kind) {
+            PeriodKind.MONTH -> "Tháng ${period.month.monthValue}/${period.month.year}"
+            PeriodKind.YEAR -> "Năm ${period.month.year}"
+            else -> period.label
+        }
+        val periodHint = when {
+            kind == PeriodKind.CUSTOM -> "${period.days} ngày · Chạm để đổi"
+            kind == PeriodKind.YEAR && (period.from.dayOfYear != 1 || period.to != period.from.withDayOfYear(period.from.lengthOfYear())) ->
+                "${MonthCycle.dayMonth(period.from)}/${period.from.year} – ${MonthCycle.dayMonth(period.to)}/${period.to.year} · Chạm để đổi"
+            else -> "Chạm để chọn ngày"
+        }
         GlassCard(contentPadding = 6.dp, shape = RoundedCornerShape(18.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ move(-1) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Kỳ trước") }
                 Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Chọn ngày") { picking = true }.padding(vertical = 6.dp),
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClickLabel = "Chọn ngày") { picking = true }
+                        .padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Text(period.label, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            shortTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (isCurrent && kind != PeriodKind.CUSTOM) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                            ) {
+                                Text(
+                                    "Hiện tại",
+                                    Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
                     Text(
-                        if (kind == PeriodKind.CUSTOM) "${period.days} ngày · Chạm để đổi" else if (isCurrent) "Hiện tại · Chạm để chọn ngày" else "Chạm để chọn ngày",
+                        periodHint,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 IconButton({ move(1) }, enabled = period.to < today) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Kỳ sau") }
             }
             if (kind == PeriodKind.MONTH) {
-                TextButton({ editingStart = true }, Modifier.align(Alignment.CenterHorizontally)) {
-                    Text("Bắt đầu từ ${MonthCycle.dayMonth(period.from)} · Đổi ngày", style = MaterialTheme.typography.labelLarge)
+                HorizontalDivider(Modifier.padding(horizontal = 8.dp), color = palette.subtleDivider)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClickLabel = "Đổi ngày bắt đầu tháng") { editingStart = true }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(AppIcons.CalendarCheck, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
+                    Text(
+                        "${MonthCycle.dayMonth(period.from)} – ${MonthCycle.dayMonth(period.to)} · ${period.days} ngày",
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    StatusPill("Đổi ngày", MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -635,7 +697,12 @@ fun ReportScreen(modifier: Modifier) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconSquircle(AppIcons.DocumentText, MaterialTheme.colorScheme.primary, size = 42.dp, iconSize = 20.dp)
                     Column(Modifier.weight(1f)) {
-                        Text("Xuất ${report.title.replaceFirstChar { it.lowercase() }}", style = MaterialTheme.typography.titleSmall)
+                        val exportLabel = when (kind) {
+                            PeriodKind.MONTH -> "tháng ${period.month.monthValue}/${period.month.year}" + (bank?.let { " · ${it.label}" } ?: "")
+                            PeriodKind.YEAR -> "năm ${period.month.year}" + (bank?.let { " · ${it.label}" } ?: "")
+                            else -> report.title.replaceFirstChar { it.lowercase() }
+                        }
+                        Text("Xuất báo cáo $exportLabel", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Hint("Excel gồm ${if (plan != null) "cách chia tiền, " else ""}chi theo mục, theo thời gian và từng giao dịch. File xuất ra không mã hóa.")
                     }
                 }
@@ -931,8 +998,13 @@ private fun SpendDetails(item: SpendItem, categories: List<CategoryEntity>, onOp
         item.txs.take(limit).forEach { tx ->
             HorizontalDivider(color = palette.subtleDivider)
             Row(
-                Modifier.fillMaxWidth().clickable(onClickLabel = "Xem giao dịch") { onOpen(tx.id) }.padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClickLabel = "Xem giao dịch") { onOpen(tx.id) }
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(tx.content.ifBlank { "Không có nội dung" }, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -953,7 +1025,15 @@ private fun SpendDetails(item: SpendItem, categories: List<CategoryEntity>, onOp
                         }
                     }
                 }
-                AmountText(BudgetCalculator.spentOf(tx), style = MaterialTheme.typography.titleSmall)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    AmountText(BudgetCalculator.spentOf(tx), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
         }
         if (item.txs.size > limit) TextButton({ limit += 50 }) { Text("Xem thêm ${item.txs.size - limit} khoản") }

@@ -175,8 +175,9 @@ private fun MainScreen() {
     val txs = loaded ?: return LoadingLedger() // Không hiện 0 đ trong lúc sổ lớn đang được đọc.
     val bills by observe { it.observeBills() }
     val reviewCount = remember(txs) { txs.count { it.needsReview } }
-    val attentionBills = remember(bills, txs) {
-        MonthlyBills.needingAttention(bills, txs, LocalDate.now()).size
+    val cycle by rememberContainer().settings.monthCycle.collectAsStateWithLifecycle()
+    val attentionBills = remember(bills, txs, cycle) {
+        MonthlyBills.needingAttention(bills, txs, LocalDate.now(), cycle).size
     }
 
     val tabs = listOf(
