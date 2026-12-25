@@ -33,7 +33,7 @@ class AppContainer(context: Context) {
         dao.observeTransactions().stateIn(scope, SharingStarted.WhileSubscribed(60_000), null)
     }
     val receipts by lazy { ReceiptStore(context) }
-    val alerts by lazy { AlertManager(context, dao) }
+    val alerts by lazy { AlertManager(context, dao, settings) }
     val asker by lazy { CategoryAsker(context, dao) }
     val ledger by lazy { Ledger(context, db, settings, alerts, asker, receipts, scope) }
     val backup by lazy { Backup(context, db, receipts, settings) }

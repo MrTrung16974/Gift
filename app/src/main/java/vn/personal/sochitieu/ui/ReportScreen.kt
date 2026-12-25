@@ -84,6 +84,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -91,6 +92,7 @@ import vn.personal.sochitieu.data.CategoryEntity
 import vn.personal.sochitieu.domain.Bank
 import vn.personal.sochitieu.domain.BankFlow
 import vn.personal.sochitieu.domain.Bucket
+import vn.personal.sochitieu.domain.MonthCycle
 import vn.personal.sochitieu.domain.MonthPlan
 import vn.personal.sochitieu.domain.BudgetCalculator
 import vn.personal.sochitieu.domain.Csv
@@ -105,12 +107,10 @@ import vn.personal.sochitieu.domain.SpendItem
 import vn.personal.sochitieu.domain.Xlsx
 import vn.personal.sochitieu.domain.displayVnd
 import vn.personal.sochitieu.domain.formatVndCompact
-import vn.personal.sochitieu.domain.toIndex
 import vn.personal.sochitieu.domain.toLocalDate
 import vn.personal.sochitieu.domain.typeLabel
 import java.io.OutputStream
 import java.time.LocalDate
-import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZoneOffset
 
@@ -132,9 +132,12 @@ fun ReportScreen(modifier: Modifier) {
     val groups by observe { it.observePlanGroups() }
     val goals by observe { it.observeGoals() }
 
+    val cycle by c.settings.monthCycle.collectAsStateWithLifecycle()
+    var editingStart by remember { mutableStateOf(false) }
+
     var kind by rememberSaveable { mutableStateOf(PeriodKind.MONTH) }
     var anchorDay by rememberSaveable { mutableLongStateOf(today.toEpochDay()) }
-    var customFrom by rememberSaveable { mutableLongStateOf(today.withDayOfMonth(1).toEpochDay()) }
+    var customFrom by rememberSaveable { mutableLongStateOf(cycle.start(cycle.monthOf(today)).toEpochDay()) }
     var customTo by rememberSaveable { mutableLongStateOf(today.toEpochDay()) }
     var picking by remember { mutableStateOf(false) }
     var bank by rememberSaveable { mutableStateOf<Bank?>(null) }
@@ -148,15 +151,17 @@ fun ReportScreen(modifier: Modifier) {
     val period = if (kind == PeriodKind.CUSTOM) {
         ReportPeriod(kind, LocalDate.ofEpochDay(customFrom), LocalDate.ofEpochDay(customTo))
     } else {
-        ReportPeriod.of(kind, anchor)
+        ReportPeriod.of(kind, anchor, cycle)
     }
     val isCurrent = today in period
+    /** Về kỳ hiện tại thì đứng ở hôm nay, để đổi sang Ngày hay Tuần vẫn là hôm nay. */
+    fun goTo(target: ReportPeriod) { anchorDay = (if (target.from <= today && today <= target.to) today else target.from).toEpochDay() }
     fun move(step: Long) {
         when (kind) {
             PeriodKind.DAY -> anchorDay = anchor.plusDays(step).toEpochDay()
             PeriodKind.WEEK -> anchorDay = anchor.plusWeeks(step).toEpochDay()
-            PeriodKind.MONTH -> anchorDay = anchor.plusMonths(step).toEpochDay()
-            PeriodKind.YEAR -> anchorDay = anchor.plusYears(step).toEpochDay()
+            PeriodKind.MONTH -> goTo(ReportPeriod.of(kind, cycle.start(period.month.plusMonths(step)), cycle))
+            PeriodKind.YEAR -> goTo(ReportPeriod.of(kind, cycle.start(period.month.plusYears(step)), cycle))
             PeriodKind.CUSTOM -> { val days = period.days * step; customFrom += days; customTo += days }
         }
         if (kind != PeriodKind.CUSTOM) anchorDay = minOf(anchorDay, today.toEpochDay())
@@ -166,18 +171,18 @@ fun ReportScreen(modifier: Modifier) {
     // Kế hoạch chỉ có nghĩa với trọn một tháng và mọi ngân hàng.
     val plan = remember(txs, groups, categories, bills, period, today, bank) {
         if (kind == PeriodKind.MONTH && bank == null && groups.isNotEmpty()) {
-            MonthPlan.build(YearMonth.from(period.from), txs, groups, categories, bills, today, zone)
+            MonthPlan.build(period.month, txs, groups, categories, bills, today, zone, cycle)
         } else {
             null
         }
     }
     // Mục tiêu tính đến hiện tại nên chỉ hiện ở tháng này.
-    val goalProgress = remember(goals, txs, groups, categories, bills, today) {
-        if (goals.isEmpty()) emptyList() else Goals(txs, groups, categories, bills, zone).let { g -> goals.map { g.progress(it, today) } }
+    val goalProgress = remember(goals, txs, groups, categories, bills, today, cycle) {
+        if (goals.isEmpty()) emptyList() else Goals(txs, groups, categories, bills, zone, cycle).let { g -> goals.map { g.progress(it, today) } }
     }
     val split = remember(report) { MonthlyBills.split(report.txs) }
     val unpaid = remember(txs, bills, period, today) {
-        if (kind == PeriodKind.MONTH && bank == null) MonthlyBills.statuses(bills, YearMonth.from(period.from).toIndex(), txs, today).filter { it.isOpen } else emptyList()
+        if (kind == PeriodKind.MONTH && bank == null) MonthlyBills.statusesIn(period.month, cycle, bills, txs, today, zone).filter { it.isOpen } else emptyList()
     }
 
     /** Ghi file người dùng vừa chọn chỗ lưu; [body] chạy ở luồng nền. */
@@ -213,8 +218,9 @@ fun ReportScreen(modifier: Modifier) {
         openTx != null -> TransactionDetailSheet(openTx, txs, categories, bills, onClose = { openTxId = null }, onEdit = { editingTxId = openTx.id; openTxId = null })
         plan != null && planKey != null -> PlanEntriesSheet(plan, planKey, categories, bills, onOpenTx = { openTxId = it }) { openPlanKey = null }
     }
+    if (editingStart) MonthStartDialog(period.month) { editingStart = false }
     if (picking) {
-        PeriodPicker(period, today, onDismiss = { picking = false }) { from, to ->
+        PeriodPicker(period, today, cycle, onDismiss = { picking = false }) { from, to ->
             if (kind == PeriodKind.CUSTOM) { customFrom = from.toEpochDay(); customTo = to.toEpochDay() } else anchorDay = from.toEpochDay()
             picking = false
         }
@@ -291,6 +297,11 @@ fun ReportScreen(modifier: Modifier) {
                     )
                 }
                 IconButton({ move(1) }, enabled = period.to < today) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Kỳ sau") }
+            }
+            if (kind == PeriodKind.MONTH) {
+                TextButton({ editingStart = true }, Modifier.align(Alignment.CenterHorizontally)) {
+                    Text("Bắt đầu từ ${MonthCycle.dayMonth(period.from)} · Đổi ngày", style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
 
@@ -430,6 +441,7 @@ fun ReportScreen(modifier: Modifier) {
                 Hint(listOfNotNull(changeFromBefore(report, today, hidden).takeIf { plan != null }, "Chạm vào một mục để xem từng khoản.").joinToString(". "))
                 Spacer(Modifier.height(14.dp))
                 SpendSection(report, categories, hidden, onOpen = { openTxId = it }) { tx, categoryId -> c.scope.launch { c.ledger.setCategory(tx, categoryId) } }
+                if (plan != null) PlanVersusSpending(plan, report.expense)
             }
         }
 
@@ -740,7 +752,7 @@ private fun Long.pickerDate() = toLocalDate(ZoneOffset.UTC)
 /** Chọn một ngày bất kỳ trong tuần, tháng, năm muốn xem; hoặc từ ngày đến ngày. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PeriodPicker(period: ReportPeriod, today: LocalDate, onDismiss: () -> Unit, onPick: (LocalDate, LocalDate) -> Unit) {
+private fun PeriodPicker(period: ReportPeriod, today: LocalDate, cycle: MonthCycle, onDismiss: () -> Unit, onPick: (LocalDate, LocalDate) -> Unit) {
     val upToToday = remember(today) {
         object : SelectableDates {
             override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis.pickerDate() <= today
@@ -779,7 +791,7 @@ private fun PeriodPicker(period: ReportPeriod, today: LocalDate, onDismiss: () -
         ) {
             DatePicker(
                 state,
-                title = { Text(date?.let { ReportPeriod.of(period.kind, it).label } ?: "Chọn ngày", Modifier.padding(start = 24.dp, top = 16.dp)) },
+                title = { Text(date?.let { ReportPeriod.of(period.kind, it, cycle).label } ?: "Chọn ngày", Modifier.padding(start = 24.dp, top = 16.dp)) },
             )
         }
     }

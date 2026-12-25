@@ -7,6 +7,7 @@ import vn.personal.sochitieu.data.TransactionEntity
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 
 /** Một giao dịch nằm trong số đã dùng; [amount] là phần được tính, âm khi rút tiết kiệm. */
 data class PlanEntry(val tx: TransactionEntity, val amount: Long)
@@ -62,6 +63,10 @@ data class MonthPlan(
     val otherEntries: List<PlanEntry> = emptyList(),
     val otherDues: List<PlanDue> = emptyList(),
     val unassignedEntries: List<PlanEntry> = emptyList(),
+    /** Ngày cuối của tháng này; khác cuối tháng dương lịch khi tháng bắt đầu theo ngày lương. */
+    val lastDay: LocalDate = month.atEndOfMonth(),
+    /** Phần của các lần đóng kỳ dài được trả bằng tiền đã để ra từ những tháng trước, nên không nằm trong số đã dùng. */
+    val paidFromBefore: Long = 0,
 ) {
     val otherBills get() = otherBillsPaid + otherBillsDue
     val fixedCost get() = lines.filter { it.isFixed }.sumOf(::fixedCostOf) + otherBills
@@ -82,9 +87,17 @@ data class MonthPlan(
     /** Phần của [left] theo kế hoạch là để dành, đầu tư, quỹ nhưng chưa chuyển đi. */
     val toSave get() = lines.filter { it.buildsUp && !it.isFixed }.sumOf { it.remaining.coerceAtLeast(0) }
 
+    fun daysLeft(today: LocalDate): Long = (ChronoUnit.DAYS.between(today, lastDay) + 1).coerceAtLeast(1)
+
+    /**
+     * Phần để dành nằm trong số đã dùng, để đối chiếu với tổng chi [expense] của cùng tháng:
+     * fixedPaid + flexibleUsed − savedPart + paidFromBefore = expense.
+     */
+    fun savedPart(expense: Long) = fixedPaid + flexibleUsed + paidFromBefore - expense
+
     /** Tiêu được mỗi ngày từ [today] đến hết tháng mà vẫn để dành đủ; 0 khi không còn. */
     fun perDay(today: LocalDate): Long =
-        (left - toSave).coerceAtLeast(0) / (month.lengthOfMonth() - today.dayOfMonth + 1) / ROUND * ROUND
+        (left - toSave).coerceAtLeast(0) / daysLeft(today) / ROUND * ROUND
 
     fun percentOfIncome(amount: Long): Double? = if (income > 0) amount.toDouble() / income else null
 
@@ -110,8 +123,9 @@ data class MonthPlan(
         fun build(
             month: YearMonth, all: List<TransactionEntity>, groups: List<PlanGroupEntity>,
             categories: List<CategoryEntity>, bills: List<MonthlyBillEntity>, today: LocalDate, zone: ZoneId,
+            cycle: MonthCycle = MonthCycle(),
         ): MonthPlan {
-            val range = rangeOf(month.atDay(1), month.plusMonths(1).atDay(1), zone)
+            val range = cycle.range(month, zone)
             val txs = all.filter { it.occurredAt in range }
             val groupIds = groups.map { it.id }.toSet()
             val groupOfCategory = categories.associate { c -> c.id to c.planGroupId?.takeIf { it in groupIds } }
@@ -124,6 +138,7 @@ data class MonthPlan(
             var billsPaid = 0L
             var unassigned = 0L
             var netSaving = 0L
+            var paidFromBefore = 0L
             val entries = mutableMapOf<Long, MutableList<PlanEntry>>()
             val billEntries = mutableListOf<PlanEntry>()
             val looseEntries = mutableListOf<PlanEntry>()
@@ -151,12 +166,14 @@ data class MonthPlan(
             }
             // Khoản đóng theo kỳ dài: các tháng trước đã để ra một phần, nên tháng đóng chỉ tính phần còn lại.
             bills.filter(MonthlyBills::isPeriodic).forEach { bill ->
+                val billMonth = cycle.billMonth(bill.dueDay, month)
                 val payments = all.filter { it.billId == bill.id && MonthlyBills.isPayment(it) && !it.needsReview }
-                payments.groupBy { MonthlyBills.dueOf(bill, it) ?: month.toIndex() }.forEach { (due, list) ->
+                payments.groupBy { MonthlyBills.dueOf(bill, it) ?: billMonth }.forEach { (due, list) ->
                     val now = list.filter { it.occurredAt in range }.sumOf { it.amount - it.reimbursed }
                     val earlier = list.filter { it.occurredAt < range.start }.sumOf { it.amount - it.reimbursed }
-                    val covered = (MonthlyBills.savedBefore(bill, due, month.toIndex()) - earlier).coerceAtLeast(0)
+                    val covered = (MonthlyBills.savedBefore(bill, due, billMonth) - earlier).coerceAtLeast(0)
                     val charge = (now - covered).coerceAtLeast(0)
+                    paidFromBefore += now - charge
                     val group = groupOf(bill)
                     if (group != null) used.merge(group, charge, Long::plus) else billsPaid += charge
                     var free = covered // Phần đã để dành từ các tháng trước trừ vào lần đóng sớm nhất.
@@ -173,15 +190,16 @@ data class MonthPlan(
             if (savingsGroup != null) used.merge(savingsGroup, saved, Long::plus) else unassigned += saved
 
             // Tháng đã qua thì chỉ còn số thật, không giữ chỗ nữa.
-            val open = if (month < YearMonth.from(today)) emptyList()
-            else MonthlyBills.statuses(bills.filterNot(MonthlyBills::isPeriodic), month.toIndex(), all, today, zone).filter { it.state != BillState.PAID }
+            val open = if (month < cycle.monthOf(today)) emptyList()
+            else MonthlyBills.statusesIn(month, cycle, bills.filterNot(MonthlyBills::isPeriodic), all, today, zone).filter { it.state != BillState.PAID }
             val due = open.groupBy { groupOf(it.bill) }.mapValues { (_, list) -> list.sumOf { it.bill.expectedAmount } }
 
             // Tiền để ra thì tháng đã qua cũng tính, vì lần đóng sau này được trừ đi đúng số đó.
+            fun setAsideOf(bill: MonthlyBillEntity) = MonthlyBills.setAside(bill, cycle.billMonth(bill.dueDay, month), all, zone, cycle)
             val setAside = bills.filter(MonthlyBills::isPeriodic).groupBy(::groupOf)
-                .mapValues { (_, list) -> list.sumOf { MonthlyBills.setAside(it, month.toIndex(), all, zone) } }
+                .mapValues { (_, list) -> list.sumOf(::setAsideOf) }
             val dues = (open.map { PlanDue(it.bill, it.bill.expectedAmount, setAside = false) } +
-                bills.filter(MonthlyBills::isPeriodic).map { PlanDue(it, MonthlyBills.setAside(it, month.toIndex(), all, zone), setAside = true) })
+                bills.filter(MonthlyBills::isPeriodic).map { PlanDue(it, setAsideOf(it), setAside = true) })
                 .filter { it.amount > 0 }.groupBy { groupOf(it.bill) }
             fun newestFirst(list: List<PlanEntry>?) = list.orEmpty().sortedByDescending { it.tx.occurredAt }
             fun dueIn(group: Long?) = (due[group] ?: 0) + (setAside[group] ?: 0)
@@ -202,6 +220,8 @@ data class MonthPlan(
                 otherEntries = newestFirst(billEntries),
                 otherDues = dues[null].orEmpty(),
                 unassignedEntries = newestFirst(looseEntries),
+                lastDay = cycle.end(month),
+                paidFromBefore = paidFromBefore,
             )
             val shares = share(draft.pool, draft.lines.map { if (it.isFixed) 0 else it.group.percent })
             return draft.copy(lines = draft.lines.mapIndexed { i, line -> if (line.isFixed) line else line.copy(planned = shares[i]) })

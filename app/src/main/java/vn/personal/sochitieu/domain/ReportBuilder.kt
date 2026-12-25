@@ -70,10 +70,9 @@ object ReportBuilder {
             }
     }
 
-    fun monthlyOverview(month: YearMonth, all: List<TransactionEntity>, zone: ZoneId): MonthlyOverview {
-        val currentRange = BudgetCalculator.range(BudgetPeriod.MONTH, month.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli(), zone)
-        val prevMonth = month.minusMonths(1)
-        val prevRange = BudgetCalculator.range(BudgetPeriod.MONTH, prevMonth.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli(), zone)
+    fun monthlyOverview(month: YearMonth, all: List<TransactionEntity>, zone: ZoneId, cycle: MonthCycle = MonthCycle()): MonthlyOverview {
+        val currentRange = cycle.range(month, zone)
+        val prevRange = cycle.range(month.minusMonths(1), zone)
         val currentTxs = all.filter { it.occurredAt in currentRange }
         val prevExpense = all.filter { it.occurredAt in prevRange }.sumOf(BudgetCalculator::spentOf)
         val visibleCount = currentTxs.count { it.type != TxType.TRANSFER || it.direction == Direction.OUT }

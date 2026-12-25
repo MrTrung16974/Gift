@@ -154,6 +154,8 @@ private fun Root(open: (Page) -> Unit) {
     val hideAmounts by settings.hideAmounts.collectAsStateWithLifecycle()
     val reportTime by settings.reportTime.collectAsStateWithLifecycle()
 
+    val cycle by settings.monthCycle.collectAsStateWithLifecycle()
+    var editingStart by remember { mutableStateOf(false) }
     var pickTime by remember { mutableStateOf(false) }
     var editingName by remember { mutableStateOf(false) }
     var settingPin by remember { mutableStateOf(false) }
@@ -289,6 +291,15 @@ private fun Root(open: (Page) -> Unit) {
     SectionTitle("Báo cáo & Tự động tính", Modifier.padding(top = 6.dp, bottom = 0.dp))
     GlassCard {
         SettingRow(
+            title = "Ngày bắt đầu tháng",
+            detail = "Đặt theo ngày nhận lương; tháng nào lệch thì chỉnh riêng",
+            icon = AppIcons.CalendarCheck,
+            onClick = { editingStart = true },
+        ) {
+            StatusPill("Ngày ${cycle.startDay}", MaterialTheme.colorScheme.primary)
+        }
+        HorizontalDivider(color = palette.subtleDivider)
+        SettingRow(
             title = "Giờ báo cáo hàng ngày",
             detail = if (reportTime.first < 12) "Buổi sáng: tổng kết ngày hôm trước" else "Tổng kết thu chi trong ngày và khoản sắp đến hạn",
             icon = AppIcons.Bell,
@@ -396,6 +407,8 @@ private fun Root(open: (Page) -> Unit) {
             dismissButton = { TextButton({ editingName = false }) { Text("Hủy") } },
         )
     }
+
+    if (editingStart) MonthStartDialog(cycle.nearestStart(LocalDate.now())) { editingStart = false }
 
     if (pickTime) {
         val state = rememberTimePickerState(reportTime.first, reportTime.second, is24Hour = true)

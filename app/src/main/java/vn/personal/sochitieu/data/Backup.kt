@@ -13,7 +13,10 @@ import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.encodeToStream
 import vn.personal.sochitieu.domain.BackupCrypto
 import vn.personal.sochitieu.domain.BackupException
+import vn.personal.sochitieu.domain.MonthCycle
 import java.io.File
+import java.time.LocalDate
+import java.time.format.DateTimeParseException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -39,8 +42,11 @@ data class BackupData(
     val reclassifiedVersion: Int = 0,
     /** Có từ phiên bản 10. */
     val goals: List<GoalEntity> = emptyList(),
+    /** Có từ phiên bản 12; null thì giữ cài đặt đang có trên máy. */
+    val monthStartDay: Int? = null,
+    val monthStarts: Map<Int, String> = emptyMap(),
 ) {
-    companion object { const val VERSION = 11 }
+    companion object { const val VERSION = 12 }
 }
 
 @OptIn(ExperimentalSerializationApi::class)
@@ -50,6 +56,7 @@ class Backup(private val context: Context, private val db: AppDatabase, private 
 
     suspend fun export(target: Uri, password: CharArray) = withContext(Dispatchers.IO) {
         withTemp { zip ->
+            val cycle = settings.monthCycle.value
             val data = db.withTransaction {
                 BackupData(
                     transactions = dao.transactions(), rejectedPairs = dao.rejectedPairs(), ownAccounts = dao.ownAccounts(),
@@ -57,6 +64,7 @@ class Backup(private val context: Context, private val db: AppDatabase, private 
                     receipts = dao.receipts(), sources = dao.sources(), bills = dao.bills(), balanceChecks = dao.balanceChecks(),
                     planGroups = dao.planGroups(), reclassifiedVersion = settings.reclassifiedVersion,
                     goals = dao.goals(),
+                    monthStartDay = cycle.startDay, monthStarts = cycle.exceptions.mapValues { it.value.toString() },
                 )
             }
             ZipOutputStream(zip.outputStream()).use { out ->
@@ -86,6 +94,12 @@ class Backup(private val context: Context, private val db: AppDatabase, private 
                 }
                 if (data.version > BackupData.VERSION) throw BackupException("File đến từ phiên bản mới hơn của ứng dụng.")
 
+                val cycle = try {
+                    data.monthStartDay?.let { day -> MonthCycle(day.coerceIn(1, 31), data.monthStarts.mapValues { LocalDate.parse(it.value) }) }
+                } catch (e: DateTimeParseException) {
+                    throw BackupException("Không đọc được ngày bắt đầu tháng trong file.", e)
+                }
+
                 // Tên ảnh là UUID nên ghi trước không đè ảnh đang có.
                 zip.entries().asSequence()
                     .filter { it.name.startsWith(IMAGES) && ReceiptStore.NAME.matches(it.name.removePrefix(IMAGES)) }
@@ -96,6 +110,7 @@ class Backup(private val context: Context, private val db: AppDatabase, private 
                     }
                 db.withTransaction { replaceAll(data) }
                 settings.reclassifiedVersion = data.reclassifiedVersion
+                if (cycle != null) settings.setMonthCycle(cycle)
                 val keep = data.receipts.map { it.fileName }.toSet()
                 receipts.dir.listFiles()?.filter { it.name !in keep }?.forEach { it.delete() }
             }

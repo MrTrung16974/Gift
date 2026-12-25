@@ -8,29 +8,30 @@ import kotlinx.coroutines.sync.withLock
 import vn.personal.sochitieu.data.AlertStateEntity
 import vn.personal.sochitieu.data.AppDao
 import vn.personal.sochitieu.data.BudgetEntity
+import vn.personal.sochitieu.data.Settings
 import vn.personal.sochitieu.domain.BudgetCalculator
 import vn.personal.sochitieu.domain.BudgetPeriod
 import vn.personal.sochitieu.domain.MonthPlan
 import vn.personal.sochitieu.domain.TransferState
 import vn.personal.sochitieu.domain.formatVnd
 import vn.personal.sochitieu.domain.toLocalDate
-import java.time.YearMonth
 import java.time.ZoneId
 
 /** Giữ thông báo hạn mức và thông báo từng khoản trong kế hoạch tháng khớp với tổng chi hiện tại: bắn khi tăng mức, hạ hoặc hủy khi giảm. */
-class AlertManager(private val context: Context, private val dao: AppDao) {
+class AlertManager(private val context: Context, private val dao: AppDao, private val settings: Settings) {
     private val mutex = Mutex()
 
     suspend fun evaluate(now: Long = System.currentTimeMillis()) = mutex.withLock {
         val zone = ZoneId.systemDefault()
         // Khoản nghi là chuyển nội bộ được hoãn cảnh báo trong lúc chờ thông báo đối ứng.
         val budgets = dao.budgets()
-        val month = BudgetCalculator.range(BudgetPeriod.MONTH, now, zone)
-        val ranges = budgets.map { BudgetCalculator.range(it.period, now, zone) } + month
+        val cycle = settings.monthCycle.value
+        val month = BudgetCalculator.range(BudgetPeriod.MONTH, now, zone, cycle)
+        val ranges = budgets.map { BudgetCalculator.range(it.period, now, zone, cycle) } + month
         val txs = dao.transactionsForAlerts(ranges.minOf { it.start }, ranges.maxOf { it.end }).filterNot { it.transferState == TransferState.PENDING && now - it.postedAt < DEFER_MS }
         val categories = dao.categories()
         budgets.forEach { b ->
-            val range = BudgetCalculator.range(b.period, now, zone)
+            val range = BudgetCalculator.range(b.period, now, zone, cycle)
             val spent = BudgetCalculator.spent(b, txs, range)
             val name = categories.find { it.id == b.categoryId }?.name ?: "Tổng chi"
             evaluate(Watched(b.id, "$name · ${b.period.label.lowercase()}", spent, b.limitAmount, BudgetCalculator.level(spent, b.limitAmount), range.start))
@@ -38,7 +39,7 @@ class AlertManager(private val context: Context, private val dao: AppDao) {
         val groups = dao.planGroups()
         if (groups.isEmpty()) return@withLock
         val today = now.toLocalDate(zone)
-        MonthPlan.build(YearMonth.from(today), txs, groups, categories, dao.bills(), today, zone).lines.forEach {
+        MonthPlan.build(cycle.monthOf(today), txs, groups, categories, dao.bills(), today, zone, cycle).lines.forEach {
             evaluate(Watched(planKey(it.group.id), it.group.name, it.used + it.due, it.planned, it.level, month.start))
         }
     }

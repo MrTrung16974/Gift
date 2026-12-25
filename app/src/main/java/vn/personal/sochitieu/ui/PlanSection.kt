@@ -119,7 +119,7 @@ fun PlanHero(plan: MonthPlan, needsReview: Int, today: LocalDate? = null) = Hero
 
         if (today != null && plan.income > 0 && plan.left > 0) {
             val perDay = plan.perDay(today)
-            val daysLeft = (plan.month.lengthOfMonth() - today.dayOfMonth + 1).coerceAtLeast(1)
+            val daysLeft = plan.daysLeft(today)
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = Color.White.copy(alpha = 0.15f),

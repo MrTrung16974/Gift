@@ -111,7 +111,6 @@ import vn.personal.sochitieu.service.BankNotificationListener
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZoneOffset
 
@@ -132,7 +131,8 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
     val palette = LocalPalette.current
     val zone = ZoneId.systemDefault()
     val today = LocalDate.now(zone)
-    val currentMonthIndex = YearMonth.from(today).toIndex()
+    val cycle by c.settings.monthCycle.collectAsStateWithLifecycle()
+    val currentMonthIndex = cycle.monthOf(today).toIndex()
 
     val displayName by c.settings.displayName.collectAsStateWithLifecycle()
     val txs by observeAllTransactions()
@@ -142,7 +142,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
     val rejected by observe { it.observeRejected() }
 
     var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
-    var selectedMonth by rememberSaveable { mutableIntStateOf(currentMonthIndex) }
+    var selectedMonth by rememberSaveable(cycle) { mutableIntStateOf(currentMonthIndex) }
     var allMonths by rememberSaveable { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -174,11 +174,11 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
     }
 
     val viewedMonth = monthOf(selectedMonth)
-    val monthlyOverview = remember(txs, viewedMonth) { ReportBuilder.monthlyOverview(viewedMonth, txs, zone) }
+    val monthlyOverview = remember(txs, viewedMonth, cycle) { ReportBuilder.monthlyOverview(viewedMonth, txs, zone, cycle) }
     // Cùng một số với trang Báo cáo; chỉ tháng này mới còn tiền để tiêu.
-    val plan = remember(txs, groups, categories, bills, today, selectedMonth, allMonths) {
+    val plan = remember(txs, groups, categories, bills, today, selectedMonth, allMonths, cycle) {
         if (allMonths || selectedMonth != currentMonthIndex || groups.isEmpty()) null
-        else MonthPlan.build(YearMonth.from(today), txs, groups, categories, bills, today, zone)
+        else MonthPlan.build(cycle.monthOf(today), txs, groups, categories, bills, today, zone, cycle)
     }
     val allIncome = remember(txs) { txs.sumOf(ReportBuilder::incomeOf) }
     val allExpense = remember(txs) { txs.sumOf(BudgetCalculator::spentOf) }
@@ -189,15 +189,10 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
         value = if (searchOpen) withContext(Dispatchers.Default) { txs.associate { it.id to it.content.foldVietnamese() } } else emptyMap()
     }
 
-    val shown = remember(txs, filter, selectedMonth, allMonths, query, foldedNames) {
+    val shown = remember(txs, filter, selectedMonth, allMonths, query, foldedNames, cycle) {
         val q = query.foldVietnamese()
         val qDigits = digitsOnly(query)
-        val monthRange = if (allMonths) null else {
-            val ym = monthOf(selectedMonth)
-            val start = ym.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
-            val end = ym.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
-            start until end
-        }
+        val monthRange = if (allMonths) null else cycle.range(monthOf(selectedMonth), zone)
         txs.filter { tx ->
             val inPeriod = monthRange == null || filter == Filter.REVIEW || filter == Filter.WAITING || tx.occurredAt in monthRange
             if (!inPeriod) return@filter false
@@ -291,7 +286,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                if (allMonths) "Tổng chi tiêu toàn thời gian" else "Chi tiêu tháng ${monthText(selectedMonth)}",
+                                if (allMonths) "Tổng chi tiêu toàn thời gian" else "Chi tiêu tháng ${monthText(selectedMonth)}" + (cycle.daysText(viewedMonth)?.let { " ($it)" } ?: ""),
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.weight(1f).padding(end = 8.dp),
                                 color = Color.White.copy(alpha = 0.85f),
@@ -670,7 +665,7 @@ private fun LeftThisMonth(plan: MonthPlan, today: LocalDate, onOpen: () -> Unit)
     val noSalary = plan.income == 0L
     val short = !noSalary && plan.left < 0
     val perDay = plan.perDay(today)
-    val daysLeft = (plan.month.lengthOfMonth() - today.dayOfMonth + 1).coerceAtLeast(1)
+    val daysLeft = plan.daysLeft(today)
     val leftRatio by animateFloatAsState(
         targetValue = when {
             noSalary || plan.income <= 0L -> 0f

@@ -13,7 +13,10 @@ import java.time.temporal.TemporalAdjusters
 enum class PeriodKind(val label: String) { DAY("Ngày"), WEEK("Tuần"), MONTH("Tháng"), YEAR("Năm"), CUSTOM("Tùy chọn") }
 
 /** Kỳ báo cáo, gồm cả ngày đầu và ngày cuối. */
-data class ReportPeriod(val kind: PeriodKind, val from: LocalDate, val to: LocalDate) {
+data class ReportPeriod(val kind: PeriodKind, val from: LocalDate, val to: LocalDate, val cycle: MonthCycle = MonthCycle()) {
+    /** Tháng đang xem; với kỳ năm là tháng đầu năm. */
+    val month: YearMonth get() = cycle.monthOf(from)
+
     val days: Long get() = ChronoUnit.DAYS.between(from, to) + 1
 
     operator fun contains(date: LocalDate) = date in from..to
@@ -23,16 +26,16 @@ data class ReportPeriod(val kind: PeriodKind, val from: LocalDate, val to: Local
     val label: String get() = when (kind) {
         PeriodKind.DAY -> "Ngày ${full(from)}"
         PeriodKind.WEEK -> "Tuần ${short(from)} – ${full(to)}"
-        PeriodKind.MONTH -> "Tháng ${from.monthValue}/${from.year}"
-        PeriodKind.YEAR -> "Năm ${from.year}"
+        PeriodKind.MONTH -> "Tháng ${monthText(month.toIndex())}" + (cycle.daysText(month)?.let { " ($it)" } ?: "")
+        PeriodKind.YEAR -> "Năm ${month.year}" + if (from.dayOfYear == 1 && to == from.with(TemporalAdjusters.lastDayOfYear())) "" else " (${full(from)} – ${full(to)})"
         PeriodKind.CUSTOM -> if (from == to) full(from) else "${if (from.year == to.year) short(from) else full(from)} – ${full(to)}"
     }
 
     val fileName: String get() = "bao-cao-" + when (kind) {
         PeriodKind.DAY -> "ngay-$from"
         PeriodKind.WEEK -> "tuan-$from"
-        PeriodKind.MONTH -> "thang-${YearMonth.from(from)}"
-        PeriodKind.YEAR -> "nam-${from.year}"
+        PeriodKind.MONTH -> "thang-$month"
+        PeriodKind.YEAR -> "nam-${month.year}"
         PeriodKind.CUSTOM -> "$from-den-$to"
     }
 
@@ -41,23 +44,23 @@ data class ReportPeriod(val kind: PeriodKind, val from: LocalDate, val to: Local
         val start = when (kind) {
             PeriodKind.DAY -> from.minusDays(1)
             PeriodKind.WEEK -> from.minusWeeks(1)
-            PeriodKind.MONTH -> from.minusMonths(1)
-            PeriodKind.YEAR -> from.minusYears(1)
+            PeriodKind.MONTH -> cycle.start(month.minusMonths(1))
+            PeriodKind.YEAR -> cycle.start(month.minusYears(1))
             PeriodKind.CUSTOM -> from.minusDays(days)
         }
         val lastDay = from.minusDays(1)
         val end = if (isOngoing(today)) minOf(start.plusDays(ChronoUnit.DAYS.between(from, today)), lastDay) else lastDay
-        return ReportPeriod(kind, start, end)
+        return copy(from = start, to = end)
     }
 
     fun isOngoing(today: LocalDate) = today in from..to && today < to
 
     companion object {
-        fun of(kind: PeriodKind, date: LocalDate): ReportPeriod = when (kind) {
+        fun of(kind: PeriodKind, date: LocalDate, cycle: MonthCycle = MonthCycle()): ReportPeriod = when (kind) {
             PeriodKind.DAY, PeriodKind.CUSTOM -> ReportPeriod(kind, date, date)
             PeriodKind.WEEK -> date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).let { ReportPeriod(kind, it, it.plusDays(6)) }
-            PeriodKind.MONTH -> ReportPeriod(kind, date.withDayOfMonth(1), date.with(TemporalAdjusters.lastDayOfMonth()))
-            PeriodKind.YEAR -> ReportPeriod(kind, date.withDayOfYear(1), date.with(TemporalAdjusters.lastDayOfYear()))
+            PeriodKind.MONTH -> cycle.monthOf(date).let { ReportPeriod(kind, cycle.start(it), cycle.end(it), cycle) }
+            PeriodKind.YEAR -> cycle.monthOf(date).year.let { ReportPeriod(kind, cycle.start(YearMonth.of(it, 1)), cycle.end(YearMonth.of(it, 12)), cycle) }
         }
 
         private fun short(d: LocalDate) = "${d.dayOfMonth}/${d.monthValue}"
@@ -216,13 +219,15 @@ data class PeriodReport(
             val step: (LocalDate) -> LocalDate
             val name: (LocalDate) -> Pair<String, String>
             when {
-                days <= 31 -> {
+                days <= 31 || period.kind == PeriodKind.MONTH -> {
                     step = { it.plusDays(1) }
                     name = { "${it.dayOfMonth}/${it.monthValue}" to "Ngày ${it.dayOfMonth}/${it.monthValue}" }
                 }
                 days <= 731 -> {
-                    step = { it.withDayOfMonth(1).plusMonths(1) }
-                    name = { "T${it.monthValue}" to "Tháng ${it.monthValue}/${it.year}" }
+                    // Từng cột của năm phải bằng đúng báo cáo của tháng đó.
+                    val cycle = if (period.kind == PeriodKind.YEAR) period.cycle else MonthCycle()
+                    step = { cycle.start(cycle.monthOf(it).plusMonths(1)) }
+                    name = { date -> cycle.monthOf(date).let { "T${it.monthValue}" to "Tháng ${it.monthValue}/${it.year}" } }
                 }
                 else -> {
                     step = { it.withDayOfYear(1).plusYears(1) }

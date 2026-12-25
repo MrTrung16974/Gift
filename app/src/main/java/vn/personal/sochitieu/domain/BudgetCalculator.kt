@@ -27,13 +27,13 @@ object BudgetCalculator {
     const val WARNING = 1
     const val EXCEEDED = 2
 
-    fun range(period: BudgetPeriod, now: Long, zone: ZoneId): TimeRange {
+    fun range(period: BudgetPeriod, now: Long, zone: ZoneId, cycle: MonthCycle = MonthCycle()): TimeRange {
         val today = now.toLocalDate(zone)
         return when (period) {
             BudgetPeriod.DAY -> dayRange(today, zone)
             BudgetPeriod.WEEK -> today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
                 .let { rangeOf(it, it.plusWeeks(1), zone) }
-            BudgetPeriod.MONTH -> today.withDayOfMonth(1).let { rangeOf(it, it.plusMonths(1), zone) }
+            BudgetPeriod.MONTH -> cycle.range(cycle.monthOf(today), zone)
         }
     }
 

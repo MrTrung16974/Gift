@@ -28,6 +28,7 @@ data class GoalProgress(
 class Goals(
     private val txs: List<TransactionEntity>, private val groups: List<PlanGroupEntity>,
     private val categories: List<CategoryEntity>, private val bills: List<MonthlyBillEntity>, private val zone: ZoneId,
+    private val cycle: MonthCycle = MonthCycle(),
 ) {
     private val groupOfCategory = categories.associate { it.id to it.planGroupId }
     private val billById = bills.associateBy { it.id }
@@ -56,17 +57,17 @@ class Goals(
     fun progress(goal: GoalEntity, today: LocalDate): GoalProgress {
         val ids = linked(goal)
         val saved = saved(goal)
-        val month = YearMonth.from(today)
+        val month = cycle.monthOf(today)
         fun flowsIn(m: YearMonth): List<Long> {
-            val range = rangeOf(m.atDay(1), m.plusMonths(1).atDay(1), zone)
+            val range = cycle.range(m, zone)
             return flows.filter { it.groupId in ids && it.at in range }.map { it.amount }
         }
         // Tháng đầu dùng app thường chỉ có vài ngày số liệu nên không lấy làm mức trung bình.
-        val first = txs.minOfOrNull { it.occurredAt }?.let { YearMonth.from(it.toLocalDate(zone)) }
+        val first = txs.minOfOrNull { it.occurredAt }?.let { cycle.monthOf(it.toLocalDate(zone)) }
         val past = (1L..3L).map(month::minusMonths).filter { first != null && it > first }
         val actual = if (past.isEmpty()) 0 else past.sumOf { flowsIn(it).sum() } / past.size
         val pace = if (actual > 0) actual else listOf(month, month.minusMonths(1)).firstNotNullOfOrNull { m ->
-            MonthPlan.build(m, txs, groups, categories, bills, today, zone).lines.filter { it.group.id in ids }.sumOf { it.planned }.takeIf { it > 0 }
+            MonthPlan.build(m, txs, groups, categories, bills, today, zone, cycle).lines.filter { it.group.id in ids }.sumOf { it.planned }.takeIf { it > 0 }
         } ?: 0
         val left = goal.target - saved
         val finish = if (left <= 0 || pace <= 0) null else {

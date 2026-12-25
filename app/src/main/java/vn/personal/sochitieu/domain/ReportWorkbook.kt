@@ -44,7 +44,7 @@ object ReportWorkbook {
             )
         }
         return listOfNotNull(
-            plan?.let(::planSheet),
+            plan?.let { planSheet(it, report) },
             Xlsx.Sheet("Chi theo mục", listOf(34, 16, 10, 14, 16), summary),
             Xlsx.Sheet("Theo thời gian", listOf(18, 16, 16), byTime, frozen = 1),
             if (report.bank == null) bankSheet(report) else null,
@@ -52,10 +52,10 @@ object ReportWorkbook {
         )
     }
 
-    private fun planSheet(plan: MonthPlan): Xlsx.Sheet {
+    private fun planSheet(plan: MonthPlan, report: PeriodReport): Xlsx.Sheet {
         fun percent(amount: Long): Cell? = plan.percentOfIncome(amount)?.let { Percent(it) }
         val rows = buildList<List<Cell?>> {
-            add(listOf("Tháng ${plan.month.monthValue}/${plan.month.year}", "Tỷ lệ", "Được chia", "Đã dùng", "Sắp đóng, để dành", "Còn lại").map { Text(it, bold = true) })
+            add(listOf(report.period.label, "Tỷ lệ", "Được chia", "Đã dùng", "Sắp đóng, để dành", "Còn lại").map { Text(it, bold = true) })
             add(listOf(Text("Tiền lương đem chia", bold = true), percent(plan.income), Money(plan.income, bold = true)))
             if (plan.otherIncome > 0) add(listOf(Text("Thưởng, thu khác (để riêng)"), null, Money(plan.otherIncome)))
             plan.lines.forEach {

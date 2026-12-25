@@ -7,8 +7,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import vn.personal.sochitieu.domain.pbkdf2
 import vn.personal.sochitieu.domain.Bank
+import vn.personal.sochitieu.domain.MonthCycle
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.time.LocalDate
 import kotlin.math.min
 
 enum class ThemeMode(val label: String) {
@@ -76,6 +78,24 @@ class Settings(context: Context) {
         val clean = name.trim().take(32)
         prefs.edit { putString("display_name", clean) }
         displayNameState.value = clean
+    }
+
+    private val monthCycleState = MutableStateFlow(
+        MonthCycle(
+            prefs.getInt("month_start_day", 1).coerceIn(1, 31),
+            prefs.getStringSet("month_starts", null).orEmpty().associate { it.substringBefore('=').toInt() to LocalDate.parse(it.substringAfter('=')) },
+        ),
+    )
+
+    /** Tháng bắt đầu từ ngày nào, kể cả những tháng lệch thường lệ. */
+    val monthCycle: StateFlow<MonthCycle> = monthCycleState
+
+    fun setMonthCycle(cycle: MonthCycle) {
+        prefs.edit {
+            putInt("month_start_day", cycle.startDay)
+            putStringSet("month_starts", cycle.exceptions.map { (month, date) -> "$month=$date" }.toSet())
+        }
+        monthCycleState.value = cycle
     }
 
     private val hideAmountsState = MutableStateFlow(prefs.getBoolean("hide_amounts", false))

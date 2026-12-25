@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import vn.personal.sochitieu.data.BudgetEntity
 import vn.personal.sochitieu.data.CategoryEntity
@@ -73,9 +74,10 @@ fun BudgetScreen(modifier: Modifier) {
     var editing by remember { mutableStateOf<BudgetEntity?>(null) }
     var deleting by remember { mutableStateOf<BudgetEntity?>(null) }
 
-    val evaluated = remember(budgets, txs, now) {
+    val cycle by c.settings.monthCycle.collectAsStateWithLifecycle()
+    val evaluated = remember(budgets, txs, now, cycle) {
         budgets.map { b ->
-            val range = BudgetCalculator.range(b.period, now, zone)
+            val range = BudgetCalculator.range(b.period, now, zone, cycle)
             val spent = BudgetCalculator.spent(b, txs, range)
             val level = BudgetCalculator.level(spent, b.limitAmount)
             val endDate = (range.end - 1).toLocalDate(zone)
