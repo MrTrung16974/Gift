@@ -362,7 +362,11 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onOpen: (Long) -> Unit, 
                 total = plan.otherBills - late,
                 detail = "Đã đóng ${money(plan.otherBillsPaid - late)}${countText(plan.otherEntries.filterNot { MonthlyBills.isLate(it.tx, plan.month.toIndex()) })}",
                 onClick = { onOpen(PLAN_OTHER_BILLS) },
-                note = if (plan.otherSetAside > 0) "Có ${money(plan.otherSetAside)} để dành cho kỳ 6 tháng, 1 năm" else null,
+                note = listOfNotNull(
+                    plan.otherDues.filterNot { it.setAside }.takeIf { it.isNotEmpty() }
+                        ?.joinToString("\n", "Chưa đóng:\n") { "${it.bill.name} ${money(it.amount)}" },
+                    if (plan.otherSetAside > 0) "Có ${money(plan.otherSetAside)} để dành cho kỳ 6 tháng, 1 năm" else null,
+                ).joinToString("\n").ifEmpty { null },
             )
         }
         if (late > 0) {
@@ -375,7 +379,7 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onOpen: (Long) -> Unit, 
                 done = late,
                 total = late,
                 detail = "Hóa đơn tháng trước nhưng trả trong tháng này, nên vẫn trừ vào lương tháng này",
-                onClick = { onOpen(PLAN_OTHER_BILLS) },
+                onClick = { onOpen(PLAN_LATE_BILLS) },
             )
         }
         HorizontalDivider(Modifier.padding(vertical = 10.dp), color = palette.subtleDivider)
@@ -610,9 +614,10 @@ private fun PlanRow(
     }
 }
 
-/** Hai dòng không phải nhóm trong kế hoạch, dùng chung chỗ với mã nhóm. */
+/** Các dòng không phải nhóm trong kế hoạch, dùng chung chỗ với mã nhóm. */
 const val PLAN_OTHER_BILLS = -1L
 const val PLAN_UNASSIGNED = -2L
+const val PLAN_LATE_BILLS = -3L
 
 private fun countText(entries: List<PlanEntry>) = if (entries.isEmpty()) "" else " · ${entries.size} giao dịch"
 
@@ -640,9 +645,15 @@ fun PlanEntriesSheet(
         }
         key == PLAN_OTHER_BILLS -> {
             name = "Khoản định kỳ khác"
-            entries = plan.otherEntries
+            entries = plan.otherEntries.filterNot { MonthlyBills.isLate(it.tx, plan.month.toIndex()) }
             dues = plan.otherDues
             headerVisual = CategoryVisual(AppIcons.CalendarCheck, palette.categoryColors[5])
+        }
+        key == PLAN_LATE_BILLS -> {
+            name = "Trả khoản tháng trước"
+            entries = plan.otherEntries.filter { MonthlyBills.isLate(it.tx, plan.month.toIndex()) }
+            dues = emptyList()
+            headerVisual = CategoryVisual(AppIcons.CalendarCheck, palette.categoryColors[7])
         }
         key == PLAN_UNASSIGNED -> {
             name = "Chưa xếp vào khoản nào"
@@ -750,7 +761,7 @@ fun PlanEntriesSheet(
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, palette.cardBorder),
                         ) {
-                            Hint("Chưa có giao dịch nào trong tháng này.", Modifier.fillMaxWidth().padding(16.dp))
+                            Hint(if (dues.isEmpty()) "Chưa có giao dịch nào trong tháng này." else "Tháng này chưa đóng khoản nào.", Modifier.fillMaxWidth().padding(16.dp))
                         }
                     }
                 }
