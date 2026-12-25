@@ -44,10 +44,17 @@ data class BudgetSnapshot(
     val level: Int,
     val entries: List<BudgetEntry>,
     val excludedEntries: List<BudgetEntry>,
+    /** Cách tính ra hạn mức hôm nay khi hạn mức tự chia tiền còn lại; [budget] khi đó đã mang mức vừa tính. */
+    val share: DailyShare? = null,
 ) {
+    /** Hạn mức tự chia nhưng chưa có gì để chia. */
+    val isWaiting: Boolean get() = budget.autoDaily && share == null
+
+    /** Tháng này không còn tiền để chia. */
+    val nothingToShare: Boolean get() = share?.amount == 0L
     val remaining: Long get() = budget.limitAmount - spent
-    val percent: Int get() = if (budget.limitAmount > 0) (spent * 100 / budget.limitAmount).coerceIn(0L, 9999L).toInt() else 0
-    val spentRatio: Float get() = if (budget.limitAmount > 0) (spent.toFloat() / budget.limitAmount).coerceIn(0f, 1f) else 0f
+    val percent: Int get() = if (budget.limitAmount > 0) (spent * 100 / budget.limitAmount).coerceIn(0L, 9999L).toInt() else if (level == BudgetCalculator.EXCEEDED) 100 else 0
+    val spentRatio: Float get() = if (budget.limitAmount > 0) (spent.toFloat() / budget.limitAmount).coerceIn(0f, 1f) else if (level == BudgetCalculator.EXCEEDED) 1f else 0f
     val timeRatio: Float get() = if (totalDays <= 1) 1f else (elapsedDays.toFloat() / totalDays).coerceIn(0f, 1f)
     val dailyAllowance: Long get() = if (remaining > 0) remaining / daysLeft else 0L
     val dailyAverage: Long get() = spent / elapsedDays
@@ -114,6 +121,13 @@ object BudgetCalculator {
         else -> NONE
     }
 
+    /** Hạn mức tự chia có thể bằng 0 khi tháng đã hết tiền; tiêu thêm lúc đó là vượt. [limit] null là chưa tính được. */
+    fun level(budget: BudgetEntity, spent: Long, limit: Long?): Int = when {
+        limit == null -> NONE
+        budget.autoDaily && limit <= 0 -> if (spent > 0) EXCEEDED else NONE
+        else -> level(spent, limit)
+    }
+
     /**
      * Tính nhanh toàn bộ danh sách hạn mức trong một lượt lọc giao dịch cho cả kỳ hiện tại và kỳ trước,
      * tránh quét lại cả sổ lớn cho từng hạn mức.
@@ -125,6 +139,7 @@ object BudgetCalculator {
         zone: ZoneId,
         cycle: MonthCycle,
         fixed: FixedCosts,
+        shares: DailyShares? = null,
     ): List<BudgetSnapshot> {
         if (budgets.isEmpty()) return emptyList()
         val periods = budgets.map { it.period }.toSet()
@@ -138,7 +153,9 @@ object BudgetCalculator {
             if (amount > 0) BudgetEntry(tx, amount) else null
         }.sortedWith(compareByDescending<BudgetEntry> { it.tx.occurredAt }.thenByDescending { it.tx.id })
 
-        return budgets.map { b ->
+        return budgets.map { saved ->
+            val share = if (saved.autoDaily) shares?.of(saved, budgets, txs, today) else null
+            val b = if (saved.autoDaily) saved.copy(limitAmount = share?.amount ?: 0) else saved
             val current = currentRanges.getValue(b.period)
             val prev = prevRanges.getValue(b.period)
             val startDate = current.start.toLocalDate(zone)
@@ -190,9 +207,10 @@ object BudgetCalculator {
                 previousSpent = prevSpent,
                 previousSpentToDate = prevToDate,
                 previousUntil = prevUntil,
-                level = level(spent, b.limitAmount),
+                level = level(b, spent, if (b.autoDaily) share?.amount else b.limitAmount),
                 entries = entries,
                 excludedEntries = excluded,
+                share = share,
             )
         }
     }

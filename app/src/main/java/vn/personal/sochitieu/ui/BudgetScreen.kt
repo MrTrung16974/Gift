@@ -80,6 +80,8 @@ import vn.personal.sochitieu.domain.BudgetCalculator
 import vn.personal.sochitieu.domain.BudgetEntry
 import vn.personal.sochitieu.domain.BudgetPeriod
 import vn.personal.sochitieu.domain.BudgetSnapshot
+import vn.personal.sochitieu.domain.DailyShare
+import vn.personal.sochitieu.domain.DailyShares
 import vn.personal.sochitieu.domain.FixedCosts
 import vn.personal.sochitieu.domain.MonthCycle
 import vn.personal.sochitieu.domain.Parts
@@ -132,8 +134,10 @@ fun BudgetScreen(modifier: Modifier) {
     val fixed = remember(groups, categories, bills) { FixedCosts(groups, categories, bills) }
     val categoryMap = remember(categories) { categories.associateBy { it.id } }
     val billNames = remember(bills) { bills.associate { it.id to it.name } }
-    val snapshots = remember(budgets, txs, today, cycle, fixed) {
-        BudgetCalculator.snapshots(budgets, txs, today, zone, cycle, fixed)
+    val shares = remember(groups, categories, bills, cycle) { DailyShares(groups, categories, bills, zone, cycle) }
+    // Hạn mức tự chia mà chưa có gì để chia thì đứng riêng, không tính là an toàn hay vượt.
+    val (waiting, snapshots) = remember(budgets, txs, today, cycle, fixed, shares) {
+        BudgetCalculator.snapshots(budgets, txs, today, zone, cycle, fixed, shares).partition { it.isWaiting }
     }
 
     val presentPeriods = remember(snapshots) {
@@ -194,6 +198,7 @@ fun BudgetScreen(modifier: Modifier) {
             c.alerts.cancel(b)
             c.dao.deleteAlertState(b.id)
             c.dao.delete(b)
+            c.alerts.evaluate() // Hạn mức ngày tự chia có thể đang dựa vào hạn mức tháng vừa xóa.
         }
     }
 
@@ -213,17 +218,36 @@ fun BudgetScreen(modifier: Modifier) {
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("Hạn mức chi tiêu", style = MaterialTheme.typography.headlineSmall)
-                    Hint("Không tính chi cố định · báo đỏ từ 80% và 100%", maxLines = 1)
+                    Hint("Chỉ tính tiền tiêu hàng tháng · báo đỏ từ 80%", maxLines = 1)
                 }
                 PrivacyToggleButton()
             }
 
-            if (snapshots.isEmpty()) {
+            waiting.forEach { snap ->
+                val name = snap.budget.categoryId?.let { categoryMap[it]?.name }
+                NoticeBanner(
+                    icon = AppIcons.Target,
+                    tint = palette.warning,
+                    container = palette.warningContainer,
+                    title = "${name ?: "Tổng chi tiêu"} · ngày: chưa có tiền để chia",
+                    detail = if (name == null) "Mức mỗi ngày sẽ tự tính khi tháng này có lương."
+                    else "Đặt hạn mức tháng cho $name để chia phần còn lại, hoặc đổi sang số tiền cố định.",
+                    action = {
+                        FilledTonalButton(
+                            onClick = { editing = snap.budget },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) { Text("Sửa hạn mức") }
+                    },
+                )
+            }
+
+            if (budgets.isEmpty()) {
                 // 2A. Trạng thái trống + gợi ý tạo nhanh thông minh
                 EmptyStateCard(
                     icon = AppIcons.Target,
                     title = "Chưa đặt hạn mức nào",
-                    subtitle = "Đặt giới hạn chi tiêu theo ngày, tuần hoặc tháng để chủ động cân đối. Tiền nhà, hóa đơn, khoản định kỳ và chuyển nội bộ không bị tính vào hạn mức.",
+                    subtitle = "Đặt giới hạn chi tiêu theo ngày, tuần hoặc tháng để chủ động cân đối. Tiền nhà, hóa đơn, khoản định kỳ, đầu tư, tiết kiệm, cho nợ, trả nợ và chuyển nội bộ không bị tính vào hạn mức.",
                     actionLabel = "Tạo hạn mức đầu tiên",
                     onAction = { editing = BudgetEntity(period = BudgetPeriod.MONTH, limitAmount = 0) },
                 )
@@ -243,7 +267,7 @@ fun BudgetScreen(modifier: Modifier) {
                         },
                     )
                 }
-            } else {
+            } else if (snapshots.isNotEmpty()) {
                 // 2B. Bộ lọc chu kỳ (chỉ hiện khi người dùng có từ 2 loại chu kỳ trở lên)
                 if (presentPeriods.size > 1) {
                     PeriodFilterBar(
@@ -400,6 +424,7 @@ fun BudgetScreen(modifier: Modifier) {
             zone = zone,
             cycle = cycle,
             fixed = fixed,
+            shares = shares,
             onClose = { editing = null },
             onSwitchToExisting = { existing -> editing = existing },
             onDelete = ::deleteBudget,
@@ -568,6 +593,7 @@ private fun FocalBudgetHero(
                     Text(
                         when {
                             snapshot.remaining < 0 -> "Đã vượt hạn mức"
+                            snapshot.nothingToShare -> "Tháng này hết tiền để chia"
                             snapshot.remaining == 0L -> "Đã chạm hạn mức"
                             else -> "Còn được tiêu"
                         },
@@ -591,6 +617,11 @@ private fun FocalBudgetHero(
                             text = "Sắp chạm trần 100%",
                             color = Color.White,
                             background = palette.alarmFill,
+                        )
+                        snapshot.nothingToShare -> StatusPill(
+                            text = "Nên dừng chi thêm",
+                            color = Color(0xFFFEF3C7),
+                            background = Color(0xFFD97706).copy(alpha = 0.42f),
                         )
                         snapshot.isFastPace -> StatusPill(
                             text = "Chi nhanh hơn lịch",
@@ -650,10 +681,17 @@ private fun FocalBudgetHero(
                         }
                     }
 
+                    snapshot.share?.let { share ->
+                        Text(
+                            shareText(share, hidden),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.8f),
+                        )
+                    }
                     if (snapshot.leftOut > 0) {
                         HorizontalDivider(color = Color.White.copy(alpha = 0.13f))
                         Text(
-                            "Không tính ${displayVnd(snapshot.leftOut, hidden)} chi phí cố định trong kỳ",
+                            "Không tính ${displayVnd(snapshot.leftOut, hidden)} ${leftOutLabel(snapshot)} trong kỳ",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.8f),
                         )
@@ -989,6 +1027,8 @@ private fun BudgetCard(
                         snapshot.level == BudgetCalculator.WARNING ->
                             if (snapshot.daysLeft > 1) "Sắp chạm trần · gợi ý ≤ ${displayVnd(snapshot.dailyAllowance, hidden)}/ngày"
                             else "Sắp chạm trần · chỉ còn ${displayVnd(snapshot.remaining, hidden)} hôm nay"
+                        snapshot.nothingToShare ->
+                            "Tháng này hết tiền để chia"
                         snapshot.isFastPace ->
                             "Chi nhanh hơn lịch · dự kiến ~${displayVnd(snapshot.projectedSpent, hidden)} cuối kỳ"
                         snapshot.daysLeft > 1 ->
@@ -1006,9 +1046,16 @@ private fun BudgetCard(
                         },
                         fontWeight = if (isAlarm || snapshot.isFastPace) FontWeight.SemiBold else FontWeight.Normal,
                     )
+                    snapshot.share?.let { share ->
+                        Text(
+                            shareText(share, hidden),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        )
+                    }
                     if (snapshot.leftOut > 0) {
                         Text(
-                            "Không tính ${displayVnd(snapshot.leftOut, hidden)} chi phí cố định",
+                            "Không tính ${displayVnd(snapshot.leftOut, hidden)} ${leftOutLabel(snapshot)}",
                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                         )
@@ -1351,6 +1398,14 @@ private fun BudgetDetailSheet(
                                 }
                             }
 
+                            snapshot.share?.let { share ->
+                                Text(
+                                    shareText(share, hidden),
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+
                             HorizontalDivider(color = palette.subtleDivider)
 
                             // Lưới chỉ số thông minh: TB/ngày, Dự kiến, Gợi ý còn lại, Kỳ trước
@@ -1456,7 +1511,7 @@ private fun BudgetDetailSheet(
                             IconSquircle(AppIcons.Scale, MaterialTheme.colorScheme.primary, size = 34.dp, iconSize = 16.dp)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    "Chi phí cố định đã bỏ qua (${snapshot.excludedEntries.size})",
+                                    "Đã bỏ qua ${leftOutLabel(snapshot)} (${snapshot.excludedEntries.size})",
                                     style = MaterialTheme.typography.titleSmall,
                                 )
                                 Text(
@@ -1556,7 +1611,7 @@ private fun BudgetTransactionCard(
     val reason = when {
         isTransferFee -> "Phí chuyển khoản"
         isBillTx -> "Định kỳ: ${billNames[tx.billId]} ${tx.billMonth?.let(::monthText).orEmpty()}".trim()
-        excluded && cat != null -> "${cat.name} · cố định"
+        excluded && cat != null -> "${cat.name} · không tính"
         cat != null -> cat.name
         else -> "Chưa chọn mục"
     }
@@ -1629,6 +1684,7 @@ private fun BudgetEditorSheet(
     zone: ZoneId,
     cycle: MonthCycle,
     fixed: FixedCosts,
+    shares: DailyShares,
     onClose: () -> Unit,
     onSwitchToExisting: (BudgetEntity) -> Unit,
     onDelete: (BudgetEntity) -> Unit,
@@ -1647,6 +1703,12 @@ private fun BudgetEditorSheet(
         existingBudgets.firstOrNull {
             it.id != initial.id && it.period == budget.period && it.categoryId == budget.categoryId
         }
+    }
+
+    // Chia tiền còn lại chỉ có nghĩa với hạn mức ngày.
+    val auto = budget.autoDaily && budget.period == BudgetPeriod.DAY
+    val share = remember(auto, budget.categoryId, existingBudgets, txs, today, shares) {
+        if (auto) shares.of(budget, existingBudgets.filter { it.id != initial.id }, txs, today) else null
     }
 
     // Tham chiếu chi tiêu thực tế của mục & chu kỳ đang chọn để người dùng đặt con số sát thực tế.
@@ -1764,6 +1826,9 @@ private fun BudgetEditorSheet(
                         )
                     }
                 }
+                if (budget.categoryId == null) {
+                    Hint("Chỉ gồm tiền tiêu hàng tháng như ăn uống, đi lại, tiêu dùng. Không tính đầu tư, tiết kiệm, quỹ, cho nợ, trả nợ và chi phí cố định.")
+                }
                 if (fixed.isFixedCategory(budget.categoryId)) {
                     Hint("Hạn mức đặt riêng cho danh mục cố định vẫn sẽ tính đủ các khoản thuộc mục này.")
                 }
@@ -1777,15 +1842,16 @@ private fun BudgetEditorSheet(
             ) {
                 duplicate?.let { existing ->
                     val name = categories.find { it.id == existing.categoryId }?.name ?: "Tổng chi tiêu"
+                    val current = if (existing.autoDaily) "Hạn mức đó đang chia tiền còn lại theo ngày" else "Mức hiện tại là ${displayVnd(existing.limitAmount, hidden)}"
                     NoticeBanner(
                         icon = AppIcons.AlertTriangle,
                         tint = palette.warning,
                         container = palette.warningContainer,
                         title = "Đã có hạn mức $name (${existing.period.label.lowercase()})",
                         detail = if (isNew) {
-                            "Mức hiện tại là ${displayVnd(existing.limitAmount, hidden)}. Lưu sẽ cập nhật trực tiếp lên hạn mức đó để tránh trùng."
+                            "$current. Lưu sẽ cập nhật trực tiếp lên hạn mức đó để tránh trùng."
                         } else {
-                            "Mức hiện tại là ${displayVnd(existing.limitAmount, hidden)}. Hãy chuyển sang sửa hạn mức đó thay vì tạo bản trùng."
+                            "$current. Hãy chuyển sang sửa hạn mức đó thay vì tạo bản trùng."
                         },
                         action = {
                             FilledTonalButton(
@@ -1825,7 +1891,7 @@ private fun BudgetEditorSheet(
                                 )
                             }
                         }
-                        if (preview.prevSpent > 0) {
+                        if (preview.prevSpent > 0 && !auto) {
                             val suggested = roundBudgetSuggestion(preview.prevSpent)
                             StatusPill(
                                 text = "Dùng ${if (hidden) "mức trước" else formatVndCompact(suggested)}",
@@ -1840,19 +1906,83 @@ private fun BudgetEditorSheet(
                 }
             }
 
-            // 4. Ô nhập số tiền hạn mức với mệnh giá phù hợp theo chu kỳ
-            MoneyInputField(
-                label = "Số tiền hạn mức",
-                digits = digits,
-                onDigitsChange = {
-                    digits = it
-                    budget = budget.copy(limitAmount = it.toLongOrNull() ?: 0)
-                },
-                presets = presets,
-            )
+            // 4. Hạn mức ngày: số tiền cố định, hoặc tự chia đều tiền còn lại của tháng
+            if (budget.period == BudgetPeriod.DAY) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Cách đặt mức", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .padding(4.dp),
+                    ) {
+                        listOf(false to "Số tiền cố định", true to "Chia tiền còn lại").forEach { (value, label) ->
+                            val active = auto == value
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (active) palette.cardSurface else Color.Transparent)
+                                    .selectable(active, role = Role.Tab) { budget = budget.copy(autoDaily = value) }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (auto) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (palette.isDark) 0.36f else 0.56f),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (share != null) {
+                            Text("Hôm nay được tiêu", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            AmountText(share.amount, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold)
+                            Text(
+                                shareText(share, hidden),
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                            Text(
+                                "Tính lại mỗi ngày: hôm nay tiêu ít thì các ngày sau được nhiều hơn, và ngược lại.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
+                            )
+                        } else {
+                            Text(
+                                if (budget.categoryId == null) "Tháng này chưa có lương nên chưa có tiền để chia. Cứ lưu, mức mỗi ngày sẽ tự tính khi có lương."
+                                else "Mục này chưa có hạn mức tháng nên chưa biết còn lại bao nhiêu. Hãy đặt hạn mức tháng cho mục này trước.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+                }
+            } else {
+                MoneyInputField(
+                    label = "Số tiền hạn mức",
+                    digits = digits,
+                    onDigitsChange = {
+                        digits = it
+                        budget = budget.copy(limitAmount = it.toLongOrNull() ?: 0)
+                    },
+                    presets = presets,
+                )
+            }
 
             // 5. Khung xem trước mốc cảnh báo 80% và mức tiêu bình quân/ngày
-            if (budget.limitAmount > 0) {
+            if (!auto && budget.limitAmount > 0) {
                 val warnAt = (budget.limitAmount * 80L) / 100L
                 val previewLevel = BudgetCalculator.level(preview.currentSpent, budget.limitAmount)
                 val previewPct = (preview.currentSpent * 100 / budget.limitAmount).coerceIn(0L, 9999L).toInt()
@@ -1894,10 +2024,11 @@ private fun BudgetEditorSheet(
             }
 
             // 6. Nút lưu & nút xóa an toàn
-            val targetToSave = if (isNew && duplicate != null) duplicate.copy(limitAmount = budget.limitAmount) else budget
+            val targetToSave = (if (isNew && duplicate != null) duplicate.copy(limitAmount = budget.limitAmount) else budget).copy(autoDaily = auto)
+            val hasLimit = if (auto) share != null || budget.categoryId == null else budget.limitAmount > 0
             Button(
                 onClick = { onSave(targetToSave) },
-                enabled = budget.limitAmount > 0 && (isNew || duplicate == null),
+                enabled = hasLimit && (isNew || duplicate == null),
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = RoundedCornerShape(16.dp),
             ) {
@@ -1929,6 +2060,13 @@ private data class EditorReference(
     val currentSpent: Long,
     val prevSpent: Long,
 )
+
+/** Hạn mức tổng chi bỏ cả tiền để dành và nợ; hạn mức danh mục chỉ bỏ khoản định kỳ. */
+private fun leftOutLabel(snapshot: BudgetSnapshot): String =
+    if (snapshot.budget.categoryId == null) "chi cố định, để dành, nợ" else "chi phí cố định"
+
+private fun shareText(share: DailyShare, hidden: Boolean): String =
+    "Đầu ngày còn ${displayVnd(share.pot, hidden)} ${if (share.fromPlan) "khả dụng (đã trừ để dành)" else "trong hạn mức tháng"}, chia ${share.days} ngày"
 
 private fun formatPercent(percent: Int): String = if (percent > 999) "999%+" else "$percent%"
 
@@ -1977,7 +2115,7 @@ private fun buildQuickSuggestions(
 ): List<QuickBudgetSuggestion> {
     val existingMonthCats = budgets.filter { it.period == BudgetPeriod.MONTH }.map { it.categoryId }.toSet()
     val monthRange = BudgetCalculator.range(BudgetPeriod.MONTH, today, zone, cycle)
-    val variableTxs = Parts.expand(txs.filter { it.occurredAt in monthRange }).filter { !fixed.isFixed(it) && BudgetCalculator.spentOf(it) > 0 }
+    val variableTxs = Parts.expand(txs.filter { it.occurredAt in monthRange }).filter { !fixed.isFixed(it) && !fixed.isNotSpending(it.categoryId) && BudgetCalculator.spentOf(it) > 0 }
     val totalMonthSpend = variableTxs.sumOf(BudgetCalculator::spentOf)
 
     val result = mutableListOf<QuickBudgetSuggestion>()
@@ -1997,7 +2135,7 @@ private fun buildQuickSuggestions(
         .mapValues { (_, list) -> list.sumOf(BudgetCalculator::spentOf) }
 
     val topCategories = categories
-        .filter { it.id !in existingMonthCats && !fixed.isFixedCategory(it.id) }
+        .filter { it.id !in existingMonthCats && !fixed.isFixedCategory(it.id) && !fixed.isNotSpending(it.id) }
         .sortedByDescending { spendByCat[it.id] ?: 0L }
 
     topCategories.filter { (spendByCat[it.id] ?: 0L) > 0 }.take(3).forEach { cat ->

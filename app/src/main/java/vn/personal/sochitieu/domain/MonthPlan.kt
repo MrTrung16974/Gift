@@ -19,6 +19,11 @@ data class PlanDue(val bill: MonthlyBillEntity, val amount: Long, val setAside: 
 val PlanGroupEntity.buildsUp get() = isSavings || goalId != null ||
     name.foldVietnamese().let { name -> listOf("DAU TU", "TIET KIEM", "QUY").any { containsWord(name, it) } }
 
+/** Cho nợ, trả nợ: tiền ra nhưng không phải tiêu hàng tháng. */
+val PlanGroupEntity.isDebt get() = isDebtName(name)
+
+fun isDebtName(name: String) = name.foldVietnamese().let { folded -> listOf("CHO NO", "CHO VAY", "TRA NO").any { containsWord(folded, it) } }
+
 /** Giao dịch thuộc nhóm nào của kế hoạch; dùng chung cho Chia lương và Chi vào mục nào để hai danh sách luôn cùng nhóm. */
 class PlanPlacement(private val groups: List<PlanGroupEntity>, categories: List<CategoryEntity>, bills: List<MonthlyBillEntity>) {
     private val groupIds = groups.map { it.id }.toSet()

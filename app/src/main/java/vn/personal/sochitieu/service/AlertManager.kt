@@ -11,6 +11,7 @@ import vn.personal.sochitieu.data.BudgetEntity
 import vn.personal.sochitieu.data.Settings
 import vn.personal.sochitieu.domain.BudgetCalculator
 import vn.personal.sochitieu.domain.BudgetPeriod
+import vn.personal.sochitieu.domain.DailyShares
 import vn.personal.sochitieu.domain.FixedCosts
 import vn.personal.sochitieu.domain.MonthPlan
 import vn.personal.sochitieu.domain.TransferState
@@ -34,14 +35,16 @@ class AlertManager(private val context: Context, private val dao: AppDao, privat
         val groups = dao.planGroups()
         val bills = dao.bills()
         val fixed = FixedCosts(groups, categories, bills)
+        val today = now.toLocalDate(zone)
+        val shares = DailyShares(groups, categories, bills, zone, cycle)
         budgets.forEach { b ->
             val range = BudgetCalculator.range(b.period, now, zone, cycle)
             val spent = BudgetCalculator.spent(b, txs, range, fixed)
+            val limit = shares.limitOf(b, budgets, txs, today)
             val name = categories.find { it.id == b.categoryId }?.name ?: "Tổng chi"
-            evaluate(Watched(b.id, "$name · ${b.period.label.lowercase()}", spent, b.limitAmount, BudgetCalculator.level(spent, b.limitAmount), range.start))
+            evaluate(Watched(b.id, "$name · ${b.period.label.lowercase()}", spent, limit ?: 0, BudgetCalculator.level(b, spent, limit), range.start))
         }
         if (groups.isEmpty()) return@withLock
-        val today = now.toLocalDate(zone)
         MonthPlan.build(cycle.monthOf(today), txs, groups, categories, bills, today, zone, cycle).lines.forEach {
             evaluate(Watched(planKey(it.group.id), it.group.name, it.used + it.due, it.planned, it.level, month.start))
         }
@@ -81,7 +84,8 @@ class AlertManager(private val context: Context, private val dao: AppDao, privat
             left == 0L -> "🔴 Đã hết: ${item.name}"
             else -> "🔴 Sắp hết: ${item.name}"
         }
-        val used = "Đã dùng ${formatVnd(item.spent)} / ${formatVnd(item.limit)} (${item.spent * 100 / item.limit}%)"
+        val used = "Đã dùng ${formatVnd(item.spent)} / ${formatVnd(item.limit)}" +
+            if (item.limit > 0) " (${item.spent * 100 / item.limit}%)" else ""
         val text = (if (left > 0) "Chỉ còn ${formatVnd(left)}. " else if (left < 0) "Vượt ${formatVnd(-left)}. " else "") + used
         val notification = Notifications.builder(context, Notifications.ALERTS, title, text, "Mở ứng dụng để xem chi tiết")
             .setColor(0xFFE00000.toInt())

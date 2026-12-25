@@ -170,6 +170,8 @@ data class BudgetEntity(
     /** null = tổng chi tiêu. */
     val categoryId: Long? = null,
     val limitAmount: Long,
+    /** Hạn mức ngày tự chia đều tiền còn lại của tháng (xem DailyShares); khi đó [limitAmount] không được dùng. */
+    @ColumnInfo(defaultValue = "0") val autoDaily: Boolean = false,
 )
 
 /** Mức cảnh báo đã bắn cho từng hạn mức trong từng kỳ. */

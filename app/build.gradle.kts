@@ -21,8 +21,8 @@ android {
         applicationId = "vn.personal.sochitieu"
         minSdk = 26
         targetSdk = 36
-        versionCode = 35
-        versionName = "0.16.1"
+        versionCode = 38
+        versionName = "0.17.2"
     }
     signingConfigs {
         if (keystoreProps.isNotEmpty()) create("release") {
