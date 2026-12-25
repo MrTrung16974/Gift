@@ -20,6 +20,12 @@ class FixedCosts(groups: List<PlanGroupEntity>, categories: List<CategoryEntity>
     fun isFixed(tx: TransactionEntity) = tx.type == TxType.EXPENSE &&
         (placement.billOf(tx) != null || tx.categoryId in fixedCategories)
 
+    /** Tách chi phí cố định với phần còn lại; tổng hai phần bằng tổng chi. */
+    fun split(txs: List<TransactionEntity>): SpendingSplit {
+        val (fixed, other) = Parts.expand(txs).partition(::isFixed)
+        return SpendingSplit(fixed.sumOf(BudgetCalculator::spentOf), other.sumOf(BudgetCalculator::spentOf))
+    }
+
     /** Đặt hạn mức riêng cho chính danh mục cố định (Hóa đơn…) thì vẫn tính đủ, nếu không hạn mức đó luôn bằng 0. */
     fun leavesOut(budget: BudgetEntity, tx: TransactionEntity) = budget.categoryId !in fixedCategories && isFixed(tx)
 }

@@ -1,5 +1,9 @@
 package vn.personal.sochitieu.ui
 
+import vn.personal.sochitieu.domain.weekday
+import vn.personal.sochitieu.domain.FixedCosts
+import java.time.YearMonth
+import androidx.compose.material3.AlertDialog
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -137,7 +141,8 @@ fun ReportScreen(modifier: Modifier) {
     var editingStart by remember { mutableStateOf(false) }
 
     var kind by rememberSaveable { mutableStateOf(PeriodKind.MONTH) }
-    var anchorDay by rememberSaveable { mutableLongStateOf(today.toEpochDay()) }
+    /** null = hôm nay, để app mở qua đêm vẫn sang ngày mới. */
+    var anchorDay by rememberSaveable { mutableStateOf<Long?>(null) }
     var customFrom by rememberSaveable { mutableLongStateOf(cycle.start(cycle.monthOf(today)).toEpochDay()) }
     var customTo by rememberSaveable { mutableLongStateOf(today.toEpochDay()) }
     var picking by remember { mutableStateOf(false) }
@@ -148,24 +153,22 @@ fun ReportScreen(modifier: Modifier) {
     var openTxId by rememberSaveable { mutableStateOf<Long?>(null) }
     var editingTxId by rememberSaveable { mutableStateOf<Long?>(null) }
 
-    val anchor = LocalDate.ofEpochDay(anchorDay)
+    val anchor = anchorDay?.let(LocalDate::ofEpochDay) ?: today
     val period = if (kind == PeriodKind.CUSTOM) {
-        ReportPeriod(kind, LocalDate.ofEpochDay(customFrom), LocalDate.ofEpochDay(customTo))
+        ReportPeriod(kind, LocalDate.ofEpochDay(customFrom), LocalDate.ofEpochDay(customTo), cycle)
     } else {
         ReportPeriod.of(kind, anchor, cycle)
     }
     val isCurrent = today in period
     /** Về kỳ hiện tại thì đứng ở hôm nay, để đổi sang Ngày hay Tuần vẫn là hôm nay. */
-    fun goTo(target: ReportPeriod) { anchorDay = (if (target.from <= today && today <= target.to) today else target.from).toEpochDay() }
+    fun standAt(day: LocalDate) { anchorDay = day.toEpochDay().takeIf { day < today } }
+    fun goTo(target: ReportPeriod) = standAt(if (today in target) today else target.from)
     fun move(step: Long) {
         when (kind) {
-            PeriodKind.DAY -> anchorDay = anchor.plusDays(step).toEpochDay()
-            PeriodKind.WEEK -> anchorDay = anchor.plusWeeks(step).toEpochDay()
-            PeriodKind.MONTH -> goTo(ReportPeriod.of(kind, cycle.start(period.month.plusMonths(step)), cycle))
-            PeriodKind.YEAR -> goTo(ReportPeriod.of(kind, cycle.start(period.month.plusYears(step)), cycle))
-            PeriodKind.CUSTOM -> { val days = period.days * step; customFrom += days; customTo += days }
+            PeriodKind.CUSTOM -> period.shifted(step).let { customFrom = it.from.toEpochDay(); customTo = it.to.toEpochDay() }
+            PeriodKind.WEEK -> standAt(anchor.plusWeeks(step))
+            else -> goTo(period.shifted(step))
         }
-        if (kind != PeriodKind.CUSTOM) anchorDay = minOf(anchorDay, today.toEpochDay())
     }
 
     val report = remember(txs, categories, bills, groups, period, today, bank) { PeriodReport.build(period, txs, categories, bills, today, zone, bank, groups) }
@@ -181,7 +184,7 @@ fun ReportScreen(modifier: Modifier) {
     val goalProgress = remember(goals, txs, groups, categories, bills, today, cycle) {
         if (goals.isEmpty()) emptyList() else Goals(txs, groups, categories, bills, zone, cycle).let { g -> goals.map { g.progress(it, today) } }
     }
-    val split = remember(report) { MonthlyBills.split(report.txs) }
+    val split = remember(report) { FixedCosts(groups, categories, bills).split(report.txs) }
     val unpaid = remember(txs, bills, period, today) {
         if (kind == PeriodKind.MONTH && bank == null) MonthlyBills.statuses(bills, period.month.toIndex(), txs, today, zone, cycle).filter { it.isOpen } else emptyList()
     }
@@ -220,9 +223,16 @@ fun ReportScreen(modifier: Modifier) {
         plan != null && planKey != null -> PlanEntriesSheet(plan, planKey, categories, bills, onOpenTx = { openTxId = it }) { openPlanKey = null }
     }
     if (editingStart) MonthStartDialog(period.month) { editingStart = false }
-    if (picking) {
+    if (picking && kind == PeriodKind.YEAR) {
+        val current = cycle.monthOf(today).year
+        val first = txs.minOfOrNull { it.occurredAt }?.let { cycle.monthOf(it.toLocalDate(zone)).year } ?: current
+        YearPicker((minOf(first, period.month.year)..current).reversed().toList(), period.month.year, { picking = false }) { year ->
+            goTo(ReportPeriod.of(kind, cycle.start(YearMonth.of(year, 1)), cycle))
+            picking = false
+        }
+    } else if (picking) {
         PeriodPicker(period, today, cycle, onDismiss = { picking = false }) { from, to ->
-            if (kind == PeriodKind.CUSTOM) { customFrom = from.toEpochDay(); customTo = to.toEpochDay() } else anchorDay = from.toEpochDay()
+            if (kind == PeriodKind.CUSTOM) { customFrom = from.toEpochDay(); customTo = to.toEpochDay() } else standAt(from)
             picking = false
         }
     }
@@ -286,12 +296,14 @@ fun ReportScreen(modifier: Modifier) {
         val shortTitle = when (kind) {
             PeriodKind.MONTH -> "Tháng ${period.month.monthValue}/${period.month.year}"
             PeriodKind.YEAR -> "Năm ${period.month.year}"
-            else -> period.label
+            PeriodKind.DAY -> "${weekday(period.from)}, ${MonthCycle.dayMonth(period.from)}/${period.from.year}"
+            PeriodKind.WEEK, PeriodKind.CUSTOM -> period.label.removePrefix("Tuần ")
         }
         val periodHint = when {
             kind == PeriodKind.CUSTOM -> "${period.days} ngày · Chạm để đổi"
             kind == PeriodKind.YEAR && (period.from.dayOfYear != 1 || period.to != period.from.withDayOfYear(period.from.lengthOfYear())) ->
                 "${MonthCycle.dayMonth(period.from)}/${period.from.year} – ${MonthCycle.dayMonth(period.to)}/${period.to.year} · Chạm để đổi"
+            kind == PeriodKind.YEAR -> "Chạm để chọn năm"
             else -> "Chạm để chọn ngày"
         }
         GlassCard(contentPadding = 6.dp, shape = RoundedCornerShape(18.dp)) {
@@ -330,6 +342,8 @@ fun ReportScreen(modifier: Modifier) {
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
+                        } else if (kind != PeriodKind.CUSTOM) {
+                            StatusPill("Về hiện tại", MaterialTheme.colorScheme.primary, onClick = { anchorDay = null })
                         }
                     }
                     Text(
@@ -384,7 +398,7 @@ fun ReportScreen(modifier: Modifier) {
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color.White.copy(alpha = 0.85f),
                         )
-                        report.expenseDeltaPercent?.let { delta ->
+                        report.expenseDeltaPercent?.takeIf { kind != PeriodKind.DAY }?.let { delta ->
                             val badge = when {
                                 delta > 0 -> "↑ $delta%"
                                 delta < 0 -> "↓ ${-delta}%"
@@ -400,7 +414,7 @@ fun ReportScreen(modifier: Modifier) {
 
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         AmountText(report.expense, style = MaterialTheme.typography.displaySmall, color = Color.White, fontWeight = FontWeight.Bold)
-                        changeFromBefore(report, today, hidden)?.let {
+                        changeFromBefore(report, hidden)?.let {
                             Text(it, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.84f))
                         }
                     }
@@ -507,7 +521,10 @@ fun ReportScreen(modifier: Modifier) {
             if (report.items.isEmpty()) {
                 Hint("Chưa có khoản chi nào trong kỳ này.", Modifier.padding(vertical = 16.dp))
             } else {
-                Hint(listOfNotNull(changeFromBefore(report, today, hidden).takeIf { plan != null }, if (report.planItems.isEmpty()) "Chạm vào một mục để xem từng khoản." else "Cùng các nhóm với Chia lương; chạm để xem danh mục và từng khoản bên trong.").joinToString(". "))
+                Hint(listOfNotNull(changeFromBefore(report, hidden).takeIf { plan != null }, if (report.planItems.isEmpty()) "Chạm vào một mục để xem từng khoản." else "Cùng các nhóm với Chia lương; chạm để xem danh mục và từng khoản bên trong.").joinToString(". "))
+                if (report.otherMonthBills > 0) {
+                    Hint("Gồm ${displayVnd(report.otherMonthBills, hidden)} khoản định kỳ của tháng khác, vì ở đây tính theo ngày trả thật.", Modifier.padding(top = 4.dp))
+                }
                 Spacer(Modifier.height(14.dp))
                 SpendSection(report, categories, hidden, onOpen = { openTxId = it }) { tx, categoryId -> c.scope.launch { c.ledger.fillCategory(tx, categoryId) } }
                 report.savingItems.forEach { (name, amount) -> SavingsAside(name, amount) }
@@ -609,13 +626,13 @@ fun ReportScreen(modifier: Modifier) {
 
         // Thu chi theo thời gian
         GlassCard {
-            Text(if (kind == PeriodKind.DAY) "7 ngày gần nhất" else "Diễn biến trong kỳ", style = MaterialTheme.typography.titleMedium)
+            Text(if (kind == PeriodKind.DAY) (if (isCurrent) "7 ngày gần nhất" else "7 ngày đến ${MonthCycle.dayMonth(period.to)}") else "Diễn biến trong kỳ", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(6.dp))
             FlowChart(report.buckets, hidden, initial = report.buckets.lastIndex.takeIf { kind == PeriodKind.DAY })
         }
 
         // Tách khoản định kỳ và chi linh hoạt
-        if (bills.isNotEmpty() && plan == null) {
+        if ((bills.isNotEmpty() || split.fixed > 0) && plan == null) {
             val totalSplit = (split.fixed + split.other).coerceAtLeast(1)
             val fixedPct = (split.fixed * 100 / totalSplit).toInt()
             val otherPct = if (split.fixed + split.other == 0L) 0 else 100 - fixedPct
@@ -626,7 +643,7 @@ fun ReportScreen(modifier: Modifier) {
             )
             GlassCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Định kỳ và chi linh hoạt", style = MaterialTheme.typography.titleMedium)
+                    Text("Cố định và chi linh hoạt", style = MaterialTheme.typography.titleMedium)
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -648,7 +665,7 @@ fun ReportScreen(modifier: Modifier) {
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Legend(MaterialTheme.colorScheme.primary, "Định kỳ ($fixedPct%)")
+                            Legend(MaterialTheme.colorScheme.primary, "Cố định ($fixedPct%)")
                             AmountText(split.fixed, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -735,9 +752,12 @@ fun ReportScreen(modifier: Modifier) {
     }
 }
 
-private fun changeFromBefore(report: PeriodReport, today: LocalDate, hidden: Boolean): String? = report.expenseDeltaPercent?.let { delta ->
-    val before = if (report.period.isOngoing(today)) "cùng kỳ trước" else "kỳ trước"
+private fun changeFromBefore(report: PeriodReport, hidden: Boolean): String? = report.expenseDeltaPercent?.let { delta ->
+    // Ghi rõ khoảng ngày đem so, vì kỳ chưa hết chỉ so với cùng số ngày của kỳ trước.
+    val before = report.previous.label
     when {
+        // Chi từng ngày chênh nhau rất nhiều nên phần trăm không nói lên gì.
+        report.period.kind == PeriodKind.DAY -> "Ngày trước đó ($before) chi ${displayVnd(report.previousExpense, hidden)}"
         delta > 0 -> "Tăng $delta% so với $before (${displayVnd(report.previousExpense, hidden)})"
         delta < 0 -> "Giảm ${-delta}% so với $before (${displayVnd(report.previousExpense, hidden)})"
         else -> "Tương đương $before"
@@ -823,6 +843,30 @@ private const val XLSX_MIME = "application/vnd.openxmlformats-officedocument.spr
 
 private fun LocalDate.pickerMillis() = atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
 private fun Long.pickerDate() = toLocalDate(ZoneOffset.UTC)
+
+@Composable
+private fun YearPicker(years: List<Int>, selected: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit) = AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Chọn năm") },
+    text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            years.forEach { year ->
+                val active = year == selected
+                Text(
+                    "Năm $year",
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .selectable(active, role = Role.RadioButton) { onPick(year) }
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+        }
+    },
+    confirmButton = { TextButton(onDismiss) { Text("Hủy") } },
+)
 
 /** Chọn một ngày bất kỳ trong tuần, tháng, năm muốn xem; hoặc từ ngày đến ngày. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -957,7 +1001,7 @@ private fun SpendSection(report: PeriodReport, categories: List<CategoryEntity>,
                                 Column(Modifier.weight(1f)) {
                                     Text(item.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     Text(
-                                        listOfNotNull("${item.txs.size} khoản", changeText(item)).joinToString(" · "),
+                                        listOfNotNull("${item.txs.size} khoản", changeText(item).takeIf { report.comparable && report.period.kind != PeriodKind.DAY }).joinToString(" · "),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )

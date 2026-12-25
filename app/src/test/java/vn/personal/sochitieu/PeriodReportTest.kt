@@ -9,6 +9,8 @@ import vn.personal.sochitieu.data.MonthlyBillEntity
 import vn.personal.sochitieu.data.TransactionEntity
 import vn.personal.sochitieu.domain.CategorySource
 import vn.personal.sochitieu.domain.Direction
+import vn.personal.sochitieu.domain.FixedCosts
+import vn.personal.sochitieu.domain.MonthCycle
 import vn.personal.sochitieu.domain.MonthPlan
 import vn.personal.sochitieu.domain.PeriodKind
 import vn.personal.sochitieu.domain.PeriodReport
@@ -43,6 +45,48 @@ class PeriodReportTest {
         val march30 = LocalDate.of(2027, 3, 30)
         assertEquals("tháng trước ngắn hơn", "2027-02-01..2027-02-28", period(PeriodKind.MONTH, march30).previous(march30).span())
         assertEquals("2026-11-21..2026-11-30", ReportPeriod(PeriodKind.CUSTOM, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 10)).previous(today).span())
+    }
+
+    @Test fun customWholeMonthsMatchTheMonthReport() {
+        val nov = YearMonth.of(2026, 11)
+        val bills = listOf(MonthlyBillEntity(1, "Tiền điện", 1_000_000, 28, startMonth = nov.toIndex()))
+        val rows = listOf(
+            tx(1, amount = 800_000, time = at("2026-12-03T10:00:00")).copy(billId = 1, billMonth = nov.toIndex()),
+            tx(2, amount = 50_000, time = at("2026-11-10T10:00:00")),
+        )
+        fun build(p: ReportPeriod) = PeriodReport.build(p, rows, emptyList(), bills, today, ZONE)
+        fun custom(from: String, to: String, cycle: MonthCycle = MonthCycle()) = ReportPeriod(PeriodKind.CUSTOM, LocalDate.parse(from), LocalDate.parse(to), cycle)
+        val whole = custom("2026-11-01", "2026-11-30")
+        assertEquals(850_000L, build(whole).expense)
+        assertEquals(build(period(PeriodKind.MONTH, nov.atDay(5))).expense, build(whole).expense)
+        val part = build(custom("2026-12-01", "2026-12-10"))
+        assertEquals("không trọn tháng thì theo ngày trả, có ghi chú", 800_000L to 800_000L, part.expense to part.otherMonthBills)
+        assertEquals("2026-10-01..2026-10-31", whole.previous(today).span())
+        assertEquals("2026-12-01..2026-12-31", whole.shifted(1).span())
+        assertEquals("2026-07-01..2026-08-31", custom("2026-09-01", "2026-10-31").shifted(-1).span())
+        assertEquals("theo tháng lương", "2026-09-26..2026-10-25", custom("2026-10-26", "2026-11-25", MonthCycle(26)).shifted(-1).span())
+        val long = PeriodReport.buckets(custom("2026-10-20", "2026-12-10"), rows, ZONE)
+        assertEquals(listOf("20/10 – 31/10/2026", "Tháng 11/2026", "1/12 – 10/12/2026"), long.map { it.title })
+        assertEquals(listOf("T2", "T3", "T4", "T5", "T6", "T7", "CN"), PeriodReport.buckets(period(PeriodKind.WEEK), rows, ZONE).map { it.label })
+        assertEquals("Thứ Tư, 23/12", PeriodReport.buckets(period(PeriodKind.DAY), rows, ZONE).last().title)
+    }
+
+    @Test fun noComparisonWhenTheBookStartedHalfway() {
+        val year = ReportPeriod.of(PeriodKind.YEAR, LocalDate.of(2027, 6, 1))
+        val june = LocalDate.of(2027, 6, 30)
+        fun delta(first: String) = PeriodReport.build(
+            year, listOf(tx(1, amount = 100, time = at(first)), tx(2, amount = 900, time = at("2027-03-01T10:00:00"))), emptyList(), emptyList(), june, ZONE,
+        ).expenseDeltaPercent
+        assertNull(delta("2026-06-01T10:00:00"))
+        assertEquals(800, delta("2026-01-05T10:00:00"))
+    }
+
+    @Test fun fixedShareIncludesRentAndBillsWithoutASchedule() {
+        val groups = MonthPlan.DEFAULTS.mapIndexed { i, g -> g.copy(id = i + 1L) }
+        val rent = CategoryEntity(1, "Tiền nhà", planGroupId = groups.first { it.fixedAmount != null }.id)
+        val rows = listOf(tx(1, amount = 700, categoryId = 1), tx(2, amount = 200, categoryId = 2), tx(3, amount = 100))
+        val split = FixedCosts(groups, listOf(rent, CategoryEntity(2, "Hóa đơn", isBill = true)), emptyList()).split(rows)
+        assertEquals(900L to 100L, split.fixed to split.other)
     }
 
     private val food = CategoryEntity(1, "Ăn uống")

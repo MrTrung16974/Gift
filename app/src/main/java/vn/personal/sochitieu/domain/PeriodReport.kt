@@ -11,6 +11,10 @@ import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 
+private val WEEKDAYS = listOf("Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật")
+fun weekday(date: LocalDate): String = WEEKDAYS[date.dayOfWeek.value - 1]
+private fun weekdayShort(date: LocalDate) = if (date.dayOfWeek == DayOfWeek.SUNDAY) "CN" else "T${date.dayOfWeek.value + 1}"
+
 enum class PeriodKind(val label: String) { DAY("Ngày"), WEEK("Tuần"), MONTH("Tháng"), YEAR("Năm"), CUSTOM("Tùy chọn") }
 
 /** Kỳ báo cáo, gồm cả ngày đầu và ngày cuối. */
@@ -40,15 +44,33 @@ data class ReportPeriod(val kind: PeriodKind, val from: LocalDate, val to: Local
         PeriodKind.CUSTOM -> "$from-den-$to"
     }
 
+    /** Khoảng tùy chọn gồm trọn một hay nhiều tháng theo [by] thì là tháng đầu và số tháng. */
+    private fun wholeMonths(by: MonthCycle): Pair<YearMonth, Long>? {
+        val first = by.monthOf(from)
+        val last = by.monthOf(to)
+        return if (by.start(first) == from && by.end(last) == to) first to ChronoUnit.MONTHS.between(first, last) + 1 else null
+    }
+
+    /** Hóa đơn nằm ở tháng nó đóng cho: xem tháng, năm, hoặc khoảng tùy chọn đúng trọn tháng, để cùng khoảng ngày luôn ra cùng số. */
+    val byMonth: Boolean get() = kind == PeriodKind.MONTH || kind == PeriodKind.YEAR || (kind == PeriodKind.CUSTOM && wholeMonths(cycle) != null)
+
+    /** Lùi hoặc tiến [step] kỳ. Khoảng tùy chọn trọn tháng thì đi theo tháng: 1/11 – 30/11 lùi về 1/10 – 31/10. */
+    fun shifted(step: Long): ReportPeriod = when (kind) {
+        PeriodKind.DAY -> copy(from = from.plusDays(step), to = to.plusDays(step))
+        PeriodKind.WEEK -> copy(from = from.plusWeeks(step), to = to.plusWeeks(step))
+        PeriodKind.MONTH -> of(kind, cycle.start(month.plusMonths(step)), cycle)
+        PeriodKind.YEAR -> of(kind, cycle.start(month.plusYears(step)), cycle)
+        PeriodKind.CUSTOM -> listOf(cycle, MonthCycle()).firstNotNullOfOrNull { by ->
+            wholeMonths(by)?.let { (first, count) ->
+                val start = first.plusMonths(count * step)
+                copy(from = by.start(start), to = by.end(start.plusMonths(count - 1)))
+            }
+        } ?: copy(from = from.plusDays(days * step), to = to.plusDays(days * step))
+    }
+
     /** Kỳ trước để so sánh. Kỳ hiện tại chưa hết thì chỉ lấy đúng số ngày đã qua, nếu không lúc nào cũng thấy "giảm". */
     fun previous(today: LocalDate): ReportPeriod {
-        val start = when (kind) {
-            PeriodKind.DAY -> from.minusDays(1)
-            PeriodKind.WEEK -> from.minusWeeks(1)
-            PeriodKind.MONTH -> cycle.start(month.minusMonths(1))
-            PeriodKind.YEAR -> cycle.start(month.minusYears(1))
-            PeriodKind.CUSTOM -> from.minusDays(days)
-        }
+        val start = shifted(-1).from
         val lastDay = from.minusDays(1)
         val end = if (isOngoing(today)) minOf(start.plusDays(ChronoUnit.DAYS.between(from, today)), lastDay) else lastDay
         return copy(from = start, to = end)
@@ -135,6 +157,10 @@ data class PeriodReport(
     val planItems: List<SpendItem> = emptyList(),
     /** Tiền để dành trong kỳ theo từng nhóm của Chia lương, đã bù phần rút; không nằm trong tổng chi. */
     val savingItems: List<Pair<String, Long>> = emptyList(),
+    /** Sổ đã có dữ liệu từ đầu kỳ trước; nếu không thì so sánh chỉ ra "tăng" giả. */
+    val comparable: Boolean = true,
+    /** Hóa đơn của tháng khác nhưng trả trong kỳ này; chỉ có khi xem theo ngày trả thật. */
+    val otherMonthBills: Long = 0,
 ) {
     /** Danh sách để hiện cho người dùng. */
     val shownItems get() = planItems.ifEmpty { items }
@@ -146,7 +172,7 @@ data class PeriodReport(
     val title get() = period.label + if (bank == null) "" else " · ${bank.label}"
     val savingsIn get() = savings.filter { it.direction == Direction.OUT }.sumOf { it.amount }
     val savingsOut get() = savings.filter { it.direction == Direction.IN }.sumOf { it.amount }
-    val expenseDeltaPercent: Int? get() = percentChange(expense, previousExpense)
+    val expenseDeltaPercent: Int? get() = if (comparable) percentChange(expense, previousExpense) else null
 
     companion object {
         fun percentChange(now: Long, before: Long): Int? = if (before > 0) ((now - before) * 100 / before).toInt() else null
@@ -157,13 +183,14 @@ data class PeriodReport(
         ): PeriodReport {
             val all = if (bank == null) everything else everything.filter { it.bank == bank }
             val range = period.range(zone)
-            // Xem theo tháng, năm thì hóa đơn nằm ở tháng nó đóng cho; xem ngày, tuần, khoảng tùy chọn thì theo ngày trả thật.
-            val byMonth = period.kind == PeriodKind.MONTH || period.kind == PeriodKind.YEAR
-            val at = if (byMonth) MonthlyBills.reportedAt(bills, zone, period.cycle) else { tx -> tx.occurredAt }
+            // Ngày, tuần, khoảng tùy chọn không trọn tháng thì hóa đơn theo ngày trả thật.
+            val reportedAt = MonthlyBills.reportedAt(bills, zone, period.cycle)
+            val at = if (period.byMonth) reportedAt else { tx -> tx.occurredAt }
             val txs = all.filter { at(it) in range }.sortedBy { it.occurredAt }
             val previousPeriod = period.previous(today).copy(kind = PeriodKind.CUSTOM)
             val previousRange = previousPeriod.range(zone)
             val previous = all.filter { at(it) in previousRange }
+            val firstDay = everything.minOfOrNull { it.occurredAt }?.toLocalDate(zone)
             return PeriodReport(
                 period = period,
                 income = txs.sumOf(ReportBuilder::incomeOf),
@@ -184,6 +211,8 @@ data class PeriodReport(
                     val byGroup = txs.filter { it.type == TxType.SAVING && !it.needsReview }.groupBy(placement::savingGroupOf)
                     groups.sortedWith(compareBy({ it.position }, { it.id })).map { it.name to Savings.setAside(byGroup[it.id].orEmpty()) }.filter { it.second > 0 }
                 },
+                comparable = firstDay != null && firstDay <= previousPeriod.from.plusDays(previousPeriod.days / 10),
+                otherMonthBills = if (period.byMonth) 0 else txs.filter { reportedAt(it) != it.occurredAt }.sumOf(BudgetCalculator::spentOf),
             )
         }
 
@@ -276,15 +305,25 @@ data class PeriodReport(
             val step: (LocalDate) -> LocalDate
             val name: (LocalDate) -> Pair<String, String>
             when {
+                period.kind == PeriodKind.DAY || period.kind == PeriodKind.WEEK -> {
+                    step = { it.plusDays(1) }
+                    name = { weekdayShort(it) to "${weekday(it)}, ${it.dayOfMonth}/${it.monthValue}" }
+                }
                 days <= 31 || period.kind == PeriodKind.MONTH -> {
                     step = { it.plusDays(1) }
                     name = { "${it.dayOfMonth}/${it.monthValue}" to "Ngày ${it.dayOfMonth}/${it.monthValue}" }
                 }
                 days <= 731 -> {
                     // Từng cột của năm phải bằng đúng báo cáo của tháng đó.
-                    val cycle = if (period.kind == PeriodKind.YEAR) period.cycle else MonthCycle()
+                    val cycle = if (period.byMonth) period.cycle else MonthCycle()
                     step = { cycle.start(cycle.monthOf(it).plusMonths(1)) }
-                    name = { date -> cycle.monthOf(date).let { "T${it.monthValue}" to "Tháng ${it.monthValue}/${it.year}" } }
+                    name = { date ->
+                        val month = cycle.monthOf(date)
+                        val end = minOf(cycle.end(month), period.to)
+                        // Tháng bị cắt ở đầu hay cuối khoảng thì ghi rõ từ ngày nào đến ngày nào.
+                        val whole = date == cycle.start(month) && end == cycle.end(month)
+                        "T${month.monthValue}" to if (whole) "Tháng ${month.monthValue}/${month.year}" else "${MonthCycle.dayMonth(date)} – ${MonthCycle.dayMonth(end)}/${end.year}"
+                    }
                 }
                 else -> {
                     step = { it.withDayOfYear(1).plusYears(1) }
