@@ -53,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -747,7 +748,7 @@ fun PlanEntriesSheet(
                 }
             }
 
-            items(entries, key = { it.tx.id }) { (tx, amount) ->
+            items(entries, key = { "${it.tx.id}_${it.tx.categoryId}" }) { (tx, amount) ->
                 val isTransferFee = tx.type == TxType.TRANSFER
                 val isBillTx = tx.billId != null && tx.billId in billNames
                 val isSavingTx = tx.type == TxType.SAVING
@@ -1107,6 +1108,31 @@ private fun PlanGroupForm(
                         onClick = { categoryIds = if (on) categoryIds - cat.id else categoryIds + cat.id },
                     )
                 }
+            }
+            if (!isNew) {
+                val c = rememberContainer()
+                val scope = rememberCoroutineScope()
+                var newName by remember { mutableStateOf("") }
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it.take(40) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Thêm mục chi mới") },
+                    placeholder = { Text("Ví dụ: Quà tặng, Sinh nhật…") },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                val typed = newName
+                                newName = ""
+                                scope.launch { categoryIds = categoryIds + c.ledger.addCategory(typed, initial.id) }
+                            },
+                            enabled = newName.isNotBlank(),
+                        ) { Icon(Icons.Default.Add, "Thêm mục") }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = appTextFieldColors(),
+                )
             }
         }
     }

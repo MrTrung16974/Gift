@@ -28,6 +28,8 @@ import vn.personal.sochitieu.domain.Deduplicator
 import vn.personal.sochitieu.domain.Direction
 import vn.personal.sochitieu.domain.Goals
 import vn.personal.sochitieu.domain.MonthlyBills
+import vn.personal.sochitieu.domain.Part
+import vn.personal.sochitieu.domain.Parts
 import vn.personal.sochitieu.domain.Payee
 import vn.personal.sochitieu.domain.Refunds
 import vn.personal.sochitieu.domain.Savings
@@ -120,7 +122,25 @@ class Ledger(
                 }
             }
             seedPlan()
+            if (!settings.spendingTagsAdded) addSpendingTags()
         }
+        settings.spendingTagsAdded = true
+    }
+
+    /** Thêm các mục chi hay gặp vào nhóm Tiêu dùng; mục trùng tên người dùng đã có thì để nguyên. */
+    private suspend fun addSpendingTags() {
+        val names = dao.categories().map { it.name.foldVietnamese() }
+        val group = MonthPlan.guessGroup("Tiêu dùng", dao.planGroups())?.id
+        MonthPlan.SPENDING_TAGS.filter { (name, _) -> name.foldVietnamese() !in names }.forEach { (name, keywords) ->
+            val id = dao.insert(CategoryEntity(name = name, planGroupId = group))
+            keywords.forEach { dao.insert(CategoryRuleEntity(keyword = it, categoryId = id)) }
+        }
+    }
+
+    /** Mục chi mới trong nhóm [groupId]. @return id của nó, hoặc của mục cùng tên đã có. */
+    suspend fun addCategory(name: String, groupId: Long): Long = change {
+        val clean = name.trim()
+        dao.categories().find { it.name.foldVietnamese() == clean.foldVietnamese() }?.id ?: dao.insert(CategoryEntity(name = clean, planGroupId = groupId))
     }
 
     /** Tạo kế hoạch tháng lần đầu và xếp sẵn danh mục, khoản định kỳ vào nhóm; người dùng sửa lại được. */
@@ -584,6 +604,12 @@ class Ledger(
             alerts.cancel(b)
             dao.deleteAlertState(b.id)
         }
+        dao.transactionsWithParts().forEach { tx ->
+            val parts = Parts.parse(tx.parts)
+            if (parts.any { it.categoryId == categoryId }) {
+                dao.update(tx.copy(parts = Parts.format(parts.map { if (it.categoryId == categoryId) it.copy(categoryId = null) else it })))
+            }
+        }
         dao.clearCategoryOnTransactions(categoryId)
         dao.clearCategoryOnBills(categoryId)
         dao.deleteCategory(categoryId)
@@ -711,6 +737,28 @@ class Ledger(
     suspend fun setCategory(id: Long, categoryId: Long?) = change {
         dao.transaction(id)?.let { dao.update(withPayee(it).copy(categoryId = categoryId, categorySource = sourceOf(categoryId))) }
         Unit
+    }
+
+    /** Chia khoản chi ra nhiều mục: [extra] là các phần tách ra, phần còn lại thuộc [categoryId]. Danh sách trống là thôi chia. */
+    suspend fun setParts(id: Long, categoryId: Long?, extra: List<Part>) = change {
+        val tx = dao.transaction(id)?.takeIf { it.type == TxType.EXPENSE } ?: return@change
+        if (extra.sumOf { it.amount } >= tx.amount) return@change
+        dao.update(
+            withPayee(tx).copy(
+                categoryId = categoryId, categorySource = if (categoryId == tx.categoryId) tx.categorySource else sourceOf(categoryId),
+                parts = Parts.format(extra), needsReview = false,
+                // Đã chia ra các mục thì không để từ khóa gắn cả khoản vào một hóa đơn.
+                billManual = tx.billManual || extra.isNotEmpty(),
+            ),
+        )
+    }
+
+    /** Chọn mục cho phần chưa phân loại của giao dịch, không đụng tới phần đã có mục. */
+    suspend fun fillCategory(id: Long, categoryId: Long) = change {
+        val tx = dao.transaction(id) ?: return@change
+        val parts = Parts.format(Parts.parse(tx.parts).map { if (it.categoryId == null) it.copy(categoryId = categoryId) else it })
+        val main = tx.categoryId == null || parts == tx.parts
+        dao.update(withPayee(tx).copy(parts = parts, categoryId = if (main) categoryId else tx.categoryId, categorySource = if (main) CategorySource.MANUAL else tx.categorySource))
     }
 
     /** Tiền gửi [id] để dành vào nhóm [groupId]; nhóm chưa có danh mục thì dùng danh mục cùng tên, không có nữa thì tạo. */

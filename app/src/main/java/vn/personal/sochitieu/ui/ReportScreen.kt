@@ -509,7 +509,7 @@ fun ReportScreen(modifier: Modifier) {
             } else {
                 Hint(listOfNotNull(changeFromBefore(report, today, hidden).takeIf { plan != null }, if (report.planItems.isEmpty()) "Chạm vào một mục để xem từng khoản." else "Cùng các nhóm với Chia lương; chạm để xem danh mục và từng khoản bên trong.").joinToString(". "))
                 Spacer(Modifier.height(14.dp))
-                SpendSection(report, categories, hidden, onOpen = { openTxId = it }) { tx, categoryId -> c.scope.launch { c.ledger.setCategory(tx, categoryId) } }
+                SpendSection(report, categories, hidden, onOpen = { openTxId = it }) { tx, categoryId -> c.scope.launch { c.ledger.fillCategory(tx, categoryId) } }
                 report.savingItems.forEach { (name, amount) -> SavingsAside(name, amount) }
                 if (plan != null) PlanVersusSpending(plan, report.expense)
             }

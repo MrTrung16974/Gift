@@ -93,6 +93,7 @@ import vn.personal.sochitieu.domain.MonthPlan
 import vn.personal.sochitieu.domain.PlanPlacement
 import vn.personal.sochitieu.domain.buildsUp
 import vn.personal.sochitieu.domain.MonthlyBills
+import vn.personal.sochitieu.domain.Parts
 import vn.personal.sochitieu.domain.ReportBuilder
 import vn.personal.sochitieu.domain.displayVnd
 import vn.personal.sochitieu.domain.Savings
@@ -212,7 +213,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
             if (!matchesFilter) return@filter false
             if (q.isEmpty()) return@filter true
             val (catNames, billNames, bankNames) = foldedNames
-            val haystack = listOfNotNull(foldedContent[tx.id] ?: tx.content.foldVietnamese(), bankNames[tx.bank], catNames[tx.categoryId], billNames[tx.billId]).joinToString(" ")
+            val haystack = listOfNotNull(foldedContent[tx.id] ?: tx.content.foldVietnamese(), bankNames[tx.bank], Parts.names(tx, catNames::get) ?: catNames[tx.categoryId], billNames[tx.billId]).joinToString(" ")
             q in haystack || (qDigits.isNotEmpty() && qDigits in tx.amount.toString())
         }.groupBy { it.occurredAt.toLocalDate(zone) }
     }
@@ -563,6 +564,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
                                         tx = tx,
                                         other = tx.linkedTransactionId?.let(byId::get),
                                         category = tx.categoryId?.let(categoryMap::get),
+                                        partNames = Parts.names(tx) { categoryMap[it]?.name },
                                         bill = if (MonthlyBills.isPayment(tx)) tx.billId?.let(billMap::get) else null,
                                         suggested = tx.id in suggested,
                                         repaidCategory = tx.repaysId?.let(byId::get)?.categoryId?.let(categoryMap::get)?.name,
@@ -907,6 +909,8 @@ private fun TransactionRow(
     tx: TransactionEntity,
     other: TransactionEntity?,
     category: CategoryEntity?,
+    /** Tên các mục khi khoản này được chia ra. */
+    partNames: String?,
     bill: MonthlyBillEntity?,
     suggested: Boolean,
     /** Mục của khoản chi mà khoản tiền vào này trả lại. */
@@ -959,7 +963,7 @@ private fun TransactionRow(
                 timeText(tx.occurredAt),
                 tx.bank.label.takeIf { tx.type != TxType.TRANSFER },
                 tx.typeLabel().takeIf { tx.type == TxType.SAVING },
-                category?.name,
+                partNames ?: category?.name,
             ).joinToString(" · ")
             Hint(meta, maxLines = 1)
 
@@ -1153,7 +1157,10 @@ internal fun TransactionDetailSheet(
                 }
             }
 
-            if (tx.type == TxType.EXPENSE) SplitCard(tx, all)
+            if (tx.type == TxType.EXPENSE) {
+                PartsCard(tx, categories)
+                SplitCard(tx, all)
+            }
             if (tx.type == TxType.INCOME) IncomeCard(tx, all)
 
             // Chuyển khoản nội bộ
@@ -1259,7 +1266,7 @@ internal fun TransactionDetailSheet(
                         val activeCat = categories.find { it.id == tx.categoryId }
                         val catVis = categoryVisual(activeCat?.name, palette, activeCat?.isBill == true)
                         IconSquircle(catVis.icon, catVis.color, size = 36.dp, iconSize = 17.dp)
-                        Text("Danh mục chi tiêu", style = MaterialTheme.typography.titleSmall)
+                        Text(if (Parts.isSplit(tx)) "Danh mục của phần còn lại" else "Danh mục chi tiêu", style = MaterialTheme.typography.titleSmall)
                     }
                     Spacer(Modifier.height(8.dp))
                     Choices<CategoryEntity?>(

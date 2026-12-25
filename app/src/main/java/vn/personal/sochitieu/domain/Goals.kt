@@ -36,7 +36,7 @@ class Goals(
 
     private class Flow(val groupId: Long, val at: Long, val amount: Long)
 
-    private val flows = txs.filterNot { it.needsReview }.mapNotNull { tx ->
+    private val flows = Parts.expand(txs.filterNot { it.needsReview }).mapNotNull { tx ->
         val bill = if (MonthlyBills.isPayment(tx)) billById[tx.billId] else null
         val group = bill?.let { it.planGroupId ?: groupOfCategory[it.categoryId] } ?: when (tx.type) {
             TxType.SAVING -> placement.savingGroupOf(tx)

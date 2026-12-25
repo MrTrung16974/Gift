@@ -158,6 +158,11 @@ class Settings(context: Context) {
         get() = prefs.getInt("reclassified_version", 0)
         set(v) = prefs.edit { putInt("reclassified_version", v) }
 
+    /** Đã thêm một lần các mục chi mới cho Tiêu dùng; người dùng xóa đi thì không tạo lại. */
+    var spendingTagsAdded: Boolean
+        get() = prefs.getBoolean("spending_tags_added", false)
+        set(v) = prefs.edit { putBoolean("spending_tags_added", v) }
+
     /** Mặc định bật: đã đặt PIN và máy có vân tay thì hỏi vân tay ngay khi mở app. */
     var biometricEnabled: Boolean
         get() = prefs.getBoolean("biometric", true)

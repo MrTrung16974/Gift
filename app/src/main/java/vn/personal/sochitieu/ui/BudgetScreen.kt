@@ -82,6 +82,7 @@ import vn.personal.sochitieu.domain.BudgetPeriod
 import vn.personal.sochitieu.domain.BudgetSnapshot
 import vn.personal.sochitieu.domain.FixedCosts
 import vn.personal.sochitieu.domain.MonthCycle
+import vn.personal.sochitieu.domain.Parts
 import vn.personal.sochitieu.domain.TxType
 import vn.personal.sochitieu.domain.displayVnd
 import vn.personal.sochitieu.domain.formatVndCompact
@@ -1423,7 +1424,7 @@ private fun BudgetDetailSheet(
                 }
             }
 
-            items(snapshot.entries, key = { it.tx.id }) { entry ->
+            items(snapshot.entries, key = { "${it.tx.id}_${it.tx.categoryId}" }) { entry ->
                 BudgetTransactionCard(
                     entry = entry,
                     categories = categories,
@@ -1473,7 +1474,7 @@ private fun BudgetDetailSheet(
                 }
 
                 if (showExcluded) {
-                    items(snapshot.excludedEntries, key = { "ex_${it.tx.id}" }) { entry ->
+                    items(snapshot.excludedEntries, key = { "ex_${it.tx.id}_${it.tx.categoryId}" }) { entry ->
                         BudgetTransactionCard(
                             entry = entry,
                             categories = categories,
@@ -1976,7 +1977,7 @@ private fun buildQuickSuggestions(
 ): List<QuickBudgetSuggestion> {
     val existingMonthCats = budgets.filter { it.period == BudgetPeriod.MONTH }.map { it.categoryId }.toSet()
     val monthRange = BudgetCalculator.range(BudgetPeriod.MONTH, today, zone, cycle)
-    val variableTxs = txs.filter { it.occurredAt in monthRange && !fixed.isFixed(it) && BudgetCalculator.spentOf(it) > 0 }
+    val variableTxs = Parts.expand(txs.filter { it.occurredAt in monthRange }).filter { !fixed.isFixed(it) && BudgetCalculator.spentOf(it) > 0 }
     val totalMonthSpend = variableTxs.sumOf(BudgetCalculator::spentOf)
 
     val result = mutableListOf<QuickBudgetSuggestion>()

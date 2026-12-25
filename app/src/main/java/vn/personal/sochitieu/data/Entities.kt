@@ -54,6 +54,8 @@ data class TransactionEntity(
     val repaysId: Long? = null,
     /** Người dùng chọn có đem khoản thu này chia theo kế hoạch tháng không; null = tự đoán, xem PlanIncome. */
     val inPlan: Boolean? = null,
+    /** Phần tiền thuộc mục khác với [categoryId], dạng "mục:số tiền;…"; trống = không chia. Xem Parts. */
+    @ColumnInfo(defaultValue = "") val parts: String = "",
 )
 
 /** Khoản phải đóng hàng tháng: tiền nhà, điện, trả góp... Tháng lưu theo YearMonth.toIndex(). */

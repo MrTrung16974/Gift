@@ -169,7 +169,7 @@ data class MonthPlan(
             val billEntries = mutableListOf<PlanEntry>()
             val looseEntries = mutableListOf<PlanEntry>()
             fun entriesOf(group: Long?, other: MutableList<PlanEntry>) = if (group != null) entries.getOrPut(group) { mutableListOf() } else other
-            txs.filterNot { it.needsReview }.forEach { tx ->
+            Parts.expand(txs.filterNot { it.needsReview }).forEach { tx ->
                 val amount = if (tx.type == TxType.SAVING) tx.amount else BudgetCalculator.spentOf(tx)
                 if (amount == 0L) return@forEach
                 val bill = placement.billOf(tx)
@@ -276,6 +276,12 @@ data class MonthPlan(
             "Đầu tư" to listOf("DAU TU", "CHUNG KHOAN"),
             "Cho nợ" to listOf("CHO VAY", "CHO NO"),
             "Trả nợ" to listOf("TRA NO", "TRA GOP"),
+        )
+
+        /** Mục chi thêm cho nhóm Tiêu dùng. Không dùng từ "CUOI" đứng riêng vì bỏ dấu thì trùng với "cuối tháng". */
+        val SPENDING_TAGS = listOf(
+            "Cưới hỏi, hiếu hỉ" to listOf("MUNG CUOI", "DAM CUOI", "AN CUOI", "DI CUOI", "PHUNG VIENG", "DAM TANG", "THOI NOI", "DAY THANG"),
+            "Chi tiêu ngoài" to emptyList(),
         )
 
         // Thứ tự có ý nghĩa: "cho vay" phải xét trước "vay", "điện thoại" trước "điện".

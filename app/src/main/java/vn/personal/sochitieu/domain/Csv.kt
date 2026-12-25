@@ -22,7 +22,9 @@ object Csv {
                 t.typeLabel(),
                 if (t.direction == Direction.IN) "Vào" else "Ra",
                 t.amount.toString(), t.feeAmount.toString(), t.balance?.toString().orEmpty(),
-                t.categoryId?.let(names::get).orEmpty(), t.content,
+                if (Parts.isSplit(t)) Parts.of(t).joinToString("; ") { "${names[it.categoryId] ?: "Chưa phân loại"}: ${it.amount}" }
+                else t.categoryId?.let(names::get).orEmpty(),
+                t.content,
                 t.linkedTransactionId?.toString().orEmpty(), if (t.needsReview) "Có" else "",
                 if (MonthlyBills.isPayment(t)) t.billId?.let(billNames::get).orEmpty() else "",
                 if (MonthlyBills.isPayment(t)) t.billMonth?.let { monthOf(it).toString() }.orEmpty() else "",

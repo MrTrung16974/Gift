@@ -97,7 +97,7 @@ object BudgetCalculator {
     }
 
     private fun covered(budget: BudgetEntity, txs: List<TransactionEntity>, range: TimeRange) =
-        txs.filter { it.occurredAt in range && (budget.categoryId == null || it.categoryId == budget.categoryId) }
+        Parts.expand(txs.filter { it.occurredAt in range }).filter { budget.categoryId == null || it.categoryId == budget.categoryId }
 
     /** Tiền chi tiêu tính vào hạn mức, không gồm chi phí cố định. */
     fun spent(budget: BudgetEntity, txs: List<TransactionEntity>, range: TimeRange, fixed: FixedCosts): Long =
@@ -133,8 +133,7 @@ object BudgetCalculator {
         val minStart = minOf(currentRanges.values.minOf { it.start }, prevRanges.values.minOf { it.start })
         val maxEnd = maxOf(currentRanges.values.maxOf { it.end }, prevRanges.values.maxOf { it.end })
         // Lọc sẵn giao dịch có phát sinh tiền chi trong khoảng thời gian bao trùm.
-        val relevant = txs.mapNotNull { tx ->
-            if (tx.occurredAt !in minStart until maxEnd) return@mapNotNull null
+        val relevant = Parts.expand(txs.filter { it.occurredAt in minStart until maxEnd }).mapNotNull { tx ->
             val amount = spentOf(tx)
             if (amount > 0) BudgetEntry(tx, amount) else null
         }.sortedWith(compareByDescending<BudgetEntry> { it.tx.occurredAt }.thenByDescending { it.tx.id })

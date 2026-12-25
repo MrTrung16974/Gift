@@ -216,8 +216,8 @@ data class PeriodReport(
                 t.billId in billById -> "b${t.billId}"
                 else -> SpendItem.NONE
             }
-            val before = previous.groupBy(::keyOf).mapValues { (_, list) -> list.sumOf(BudgetCalculator::spentOf) }
-            return txs.filter { BudgetCalculator.spentOf(it) > 0 }.groupBy(::keyOf).map { (key, list) ->
+            val before = Parts.expand(previous).groupBy(::keyOf).mapValues { (_, list) -> list.sumOf(BudgetCalculator::spentOf) }
+            return Parts.expand(txs).filter { BudgetCalculator.spentOf(it) > 0 }.groupBy(::keyOf).map { (key, list) ->
                 val first = list.first()
                 val category = categoryById[first.categoryId]
                 SpendItem(
@@ -249,8 +249,8 @@ data class PeriodReport(
                 if (t.type == TxType.TRANSFER) return SpendItem.FEE to "Phí chuyển khoản"
                 return categoryById[t.categoryId]?.let { "c${it.id}" to it.name } ?: (SpendItem.NONE to "Chưa phân loại")
             }
-            val before = previous.groupBy(::groupKey)
-            val now = txs.filter { BudgetCalculator.spentOf(it) > 0 }.groupBy(::groupKey)
+            val before = Parts.expand(previous).groupBy(::groupKey)
+            val now = Parts.expand(txs).filter { BudgetCalculator.spentOf(it) > 0 }.groupBy(::groupKey)
             val (fixed, flexible) = groups.sortedWith(compareBy({ it.position }, { it.id })).partition { it.fixedAmount != null }
             fun rows(list: List<PlanGroupEntity>) = list.map { Triple("g${it.id}", it.name, it.fixedAmount != null) }
             val order = rows(fixed) + Triple(SpendItem.OTHER_BILLS, "Khoản định kỳ khác", true) + rows(flexible) +

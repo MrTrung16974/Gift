@@ -73,6 +73,7 @@ interface AppDao {
     @Query("DELETE FROM categories WHERE id = :id") suspend fun deleteCategory(id: Long)
     @Query("UPDATE transactions SET categoryId = NULL, categorySource = 'NONE' WHERE categoryId = :categoryId")
     suspend fun clearCategoryOnTransactions(categoryId: Long)
+    @Query("SELECT * FROM transactions WHERE parts != ''") suspend fun transactionsWithParts(): List<TransactionEntity>
     @Query("UPDATE monthly_bills SET categoryId = NULL WHERE categoryId = :categoryId")
     suspend fun clearCategoryOnBills(categoryId: Long)
     @Query("SELECT * FROM categories ORDER BY id") fun observeCategories(): Flow<List<CategoryEntity>>

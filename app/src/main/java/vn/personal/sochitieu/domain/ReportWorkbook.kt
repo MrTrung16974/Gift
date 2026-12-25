@@ -12,7 +12,8 @@ import java.time.ZoneId
 object ReportWorkbook {
     fun sheets(report: PeriodReport, zone: ZoneId, plan: MonthPlan? = null): List<Xlsx.Sheet> {
         fun header(vararg names: String): List<Cell> = names.map { Text(it, bold = true) }
-        val itemOf = report.items.flatMap { item -> item.txs.map { it.id to item.name } }.toMap()
+        val itemOf = report.items.flatMap { item -> item.txs.map { it.id to item } }.groupBy({ it.first }, { it.second })
+            .mapValues { (id, items) -> if (items.size == 1) items.single().name else items.joinToString("; ") { i -> "${i.name} ${formatVnd(BudgetCalculator.spentOf(i.txs.first { it.id == id }))}" } }
 
         val summary = buildList<List<Cell?>> {
             add(listOf(Text("Báo cáo chi tiêu · ${report.title}", bold = true)))
