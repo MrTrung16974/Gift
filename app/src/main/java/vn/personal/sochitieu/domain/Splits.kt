@@ -59,11 +59,12 @@ object Splits {
     /**
      * Phải cộng thêm vào tiền còn được tiêu của tháng [range] để mỗi khoản trả lại được tính đúng một lần, ở tháng nhận tiền:
      * cộng tiền nhận trong tháng mà không làm giảm chi của tháng, trừ phần đã làm giảm chi nhưng nhận ở tháng khác.
+     * @param at khoản chi được tính vào lúc nào, xem [MonthlyBills.reportedAt].
      */
-    fun carried(range: TimeRange, all: List<TransactionEntity>): Long = returned(all).sumOf { r ->
+    fun carried(range: TimeRange, all: List<TransactionEntity>, at: (TransactionEntity) -> Long = { it.occurredAt }): Long = returned(all).sumOf { r ->
         val received = r.income.occurredAt in range
         val applied = if (r.expense == null || r.expense.needsReview) 0 else r.applied
-        val reduces = r.expense != null && r.expense.occurredAt in range
+        val reduces = r.expense != null && at(r.expense) in range
         (if (received) r.surplus else 0) + (if (received && !reduces) applied else if (reduces && !received) -applied else 0)
     }
 

@@ -176,7 +176,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
     }
 
     val viewedMonth = monthOf(selectedMonth)
-    val monthlyOverview = remember(txs, viewedMonth, cycle) { ReportBuilder.monthlyOverview(viewedMonth, txs, zone, cycle) }
+    val monthlyOverview = remember(txs, bills, viewedMonth, cycle) { ReportBuilder.monthlyOverview(viewedMonth, txs, zone, cycle, bills) }
     // Cùng một số với trang Báo cáo; chỉ tháng này mới còn tiền để tiêu.
     val plan = remember(txs, groups, categories, bills, today, selectedMonth, allMonths, cycle) {
         if (allMonths || selectedMonth != currentMonthIndex || groups.isEmpty()) null
@@ -192,12 +192,13 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
         value = if (searchOpen) withContext(Dispatchers.Default) { txs.associate { it.id to it.content.foldVietnamese() } } else emptyMap()
     }
 
-    val shown = remember(txs, filter, selectedMonth, allMonths, query, foldedNames, cycle) {
+    val shown = remember(txs, bills, filter, selectedMonth, allMonths, query, foldedNames, cycle) {
         val q = query.foldVietnamese()
         val qDigits = digitsOnly(query)
         val monthRange = if (allMonths) null else cycle.range(monthOf(selectedMonth), zone)
+        val at = MonthlyBills.reportedAt(bills, zone, cycle)
         txs.filter { tx ->
-            val inPeriod = monthRange == null || filter == Filter.REVIEW || filter == Filter.WAITING || tx.occurredAt in monthRange
+            val inPeriod = monthRange == null || filter == Filter.REVIEW || filter == Filter.WAITING || at(tx) in monthRange
             if (!inPeriod) return@filter false
             val matchesFilter = when (filter) {
                 Filter.ALL -> tx.type != TxType.TRANSFER || tx.direction == Direction.OUT

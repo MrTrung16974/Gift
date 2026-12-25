@@ -86,8 +86,18 @@ object MonthlyBills {
     /** Giao dịch có thực sự là một lần đóng: chuyển nội bộ giữ billId nhưng không được tính. */
     fun isPayment(tx: TransactionEntity) = tx.billId != null && tx.direction == Direction.OUT && (tx.type == TxType.EXPENSE || tx.type == TxType.SAVING)
 
-    /** Đóng trong tháng [month] nhưng cho một tháng trước đó. */
-    fun isLate(tx: TransactionEntity, month: Int) = isPayment(tx) && tx.billMonth != null && tx.billMonth < month
+    /**
+     * Thời điểm để xếp giao dịch vào tháng khi xem theo tháng hoặc năm. Khoản định kỳ hàng tháng nằm ở tháng nó đóng cho:
+     * trả trễ thì tính vào ngày cuối của tháng đó, trả sớm thì vào ngày đầu. Khoản kỳ dài và mọi giao dịch khác theo ngày thật.
+     */
+    fun reportedAt(bills: List<MonthlyBillEntity>, zone: ZoneId, cycle: MonthCycle = MonthCycle()): (TransactionEntity) -> Long {
+        val monthly = bills.filterNot(::isPeriodic).map { it.id }.toSet()
+        val ranges = mutableMapOf<Int, TimeRange>()
+        return { tx ->
+            if (tx.billMonth == null || tx.billId !in monthly || !isPayment(tx)) tx.occurredAt
+            else ranges.getOrPut(tx.billMonth) { cycle.range(monthOf(tx.billMonth), zone) }.let { tx.occurredAt.coerceIn(it.start, it.end - 1) }
+        }
+    }
 
     fun keywords(bill: MonthlyBillEntity): List<String> =
         bill.keywords.split(',', '\n').map { it.foldVietnamese() }.filter { it.isNotEmpty() }

@@ -14,6 +14,7 @@ import androidx.work.workDataOf
 import vn.personal.sochitieu.container
 import vn.personal.sochitieu.data.Settings
 import vn.personal.sochitieu.domain.BudgetCalculator
+import vn.personal.sochitieu.domain.FixedCosts
 import vn.personal.sochitieu.domain.MonthlyBills
 import vn.personal.sochitieu.domain.PeriodReport
 import vn.personal.sochitieu.domain.ReportBuilder
@@ -104,9 +105,10 @@ class DailyReportWorker(context: Context, params: WorkerParameters) : CoroutineW
             dayTxs.filter { it.type == TxType.SAVING && !it.needsReview }.groupBy { it.typeLabel() }
                 .forEach { (label, list) -> add("$label: ${formatVnd(list.sumOf { it.amount })}") }
             if (report.transfers.isNotEmpty()) add("Chuyển nội bộ: ${report.transfers.size} lần, ${formatVnd(report.transfers.sumOf { it.amount })}")
+            val fixed = FixedCosts(c.dao.planGroups(), categories, c.dao.bills())
             c.dao.budgets().forEach { b ->
                 val range = BudgetCalculator.range(b.period, dayRange(date, zone).start, zone, c.settings.monthCycle.value)
-                val left = b.limitAmount - BudgetCalculator.spent(b, all, range)
+                val left = b.limitAmount - BudgetCalculator.spent(b, all, range, fixed)
                 val name = b.categoryId?.let { id -> categories.find { it.id == id }?.name } ?: "Tổng"
                 add("Hạn mức $name/${b.period.label.lowercase()}: " + if (left >= 0) "còn ${left * 100 / b.limitAmount}%" else "vượt ${formatVnd(-left)}")
             }

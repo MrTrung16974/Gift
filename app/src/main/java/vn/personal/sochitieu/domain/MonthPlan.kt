@@ -98,9 +98,6 @@ data class MonthPlan(
     val returned: Long = 0,
 ) {
     val otherBills get() = otherBillsPaid + otherBillsDue
-
-    /** Phần của [otherBillsPaid] trả cho hóa đơn tháng trước: vẫn trừ vào lương tháng này, nhưng không phải là đã đóng cho tháng này. */
-    val otherLate get() = otherEntries.filter { MonthlyBills.isLate(it.tx, month.toIndex()) }.sumOf { it.amount }
     val fixedCost get() = lines.filter { it.isFixed }.sumOf(::fixedCostOf) + otherBills
     val fixedPaid get() = lines.filter { it.isFixed }.sumOf { it.used } + otherBillsPaid
 
@@ -158,7 +155,8 @@ data class MonthPlan(
             cycle: MonthCycle = MonthCycle(),
         ): MonthPlan {
             val range = cycle.range(month, zone)
-            val txs = all.filter { it.occurredAt in range }
+            val at = MonthlyBills.reportedAt(bills, zone, cycle)
+            val txs = all.filter { at(it) in range }
             val placement = PlanPlacement(groups, categories, bills)
             fun groupOf(bill: MonthlyBillEntity) = placement.groupOf(bill)
 
@@ -251,7 +249,7 @@ data class MonthPlan(
                 unassignedEntries = newestFirst(looseEntries),
                 lastDay = cycle.end(month),
                 paidFromBefore = paidFromBefore,
-                returned = Splits.carried(range, all),
+                returned = Splits.carried(range, all, at),
             )
             val shares = share(draft.pool, draft.lines.map { if (it.isFixed) 0 else it.group.percent })
             return draft.copy(lines = draft.lines.mapIndexed { i, line -> if (line.isFixed) line else line.copy(planned = shares[i]) })

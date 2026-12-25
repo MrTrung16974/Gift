@@ -18,6 +18,7 @@ import vn.personal.sochitieu.domain.ReportWorkbook
 import vn.personal.sochitieu.domain.Savings
 import vn.personal.sochitieu.domain.TxType
 import vn.personal.sochitieu.domain.Xlsx
+import vn.personal.sochitieu.domain.toIndex
 import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
@@ -92,19 +93,38 @@ class PeriodReportTest {
         assertTrue(PeriodReport.build(period(PeriodKind.MONTH), rows, categories, bills, today, ZONE).planItems.isEmpty())
     }
 
-    @Test fun lastMonthsBillPaidThisMonthIsNotThisMonthsBill() {
+    @Test fun aBillBelongsToTheMonthItIsForNotTheDayItWasPaid() {
         val groups = MonthPlan.DEFAULTS.mapIndexed { i, g -> g.copy(id = i + 1L) }
-        val bills = listOf(MonthlyBillEntity(1, "Tiền điện", 1_000_000, 28, startMonth = 24322))
-        val late = tx(1, amount = 813_832).copy(billId = 1, billMonth = 24322)
-        fun plan(vararg t: TransactionEntity) = MonthPlan.build(YearMonth.of(2026, 12), t.toList(), groups, emptyList(), bills, today, ZONE)
-        fun names(vararg t: TransactionEntity) = PeriodReport.build(period(PeriodKind.MONTH), t.toList(), emptyList(), bills, today, ZONE, groups = groups).planItems.map { it.name to it.amount }
-        val p = plan(late)
-        assertEquals("tháng này vẫn phải giữ tiền", listOf(813_832L, 813_832L, 1_000_000L), listOf(p.otherLate, p.otherBillsPaid, p.otherBillsDue))
-        assertEquals("tiền đã ra khỏi túi thì vẫn trừ", 813_832L, plan().left - p.left)
-        assertEquals(listOf("Trả khoản tháng trước" to 813_832L), names(late))
-        val now = late.copy(id = 2, amount = 900_000, billMonth = 24323)
-        assertEquals(listOf(813_832L, 0L), plan(late, now).let { listOf(it.otherLate, it.otherBillsDue) })
-        assertEquals(listOf("Khoản định kỳ khác" to 900_000L, "Trả khoản tháng trước" to 813_832L), names(late, now))
+        val nov = YearMonth.of(2026, 11); val dec = YearMonth.of(2026, 12); val jan = YearMonth.of(2027, 1)
+        val bills = listOf(MonthlyBillEntity(1, "Tiền điện", 1_000_000, 28, startMonth = nov.toIndex()))
+        fun paid(id: Long, amount: Long, day: String, month: YearMonth) = tx(id, amount = amount, time = at("${day}T10:00:00")).copy(billId = 1, billMonth = month.toIndex())
+        val rows = listOf(paid(1, 813_832, "2026-12-03", nov), paid(2, 900_000, "2026-12-20", dec), paid(3, 700_000, "2026-12-22", jan))
+        fun report(kind: PeriodKind, day: LocalDate) = PeriodReport.build(ReportPeriod.of(kind, day), rows, emptyList(), bills, today, ZONE, groups = groups)
+        for ((month, id, amount) in listOf(Triple(nov, 1L, 813_832L), Triple(dec, 2L, 900_000L), Triple(jan, 3L, 700_000L))) {
+            val r = report(PeriodKind.MONTH, month.atDay(1))
+            assertEquals("$month", listOf(id) to amount, r.txs.map { it.id } to r.expense)
+            assertEquals(listOf("Khoản định kỳ khác" to amount), r.planItems.map { it.name to it.amount })
+            assertEquals("biểu đồ cộng đúng tổng", amount, r.buckets.sumOf { it.expense })
+            val plan = MonthPlan.build(month, rows, groups, emptyList(), bills, today, ZONE)
+            assertEquals("Chia lương", amount to 0L, plan.otherBillsPaid to plan.otherBillsDue)
+            assertEquals("Sổ chi", amount, ReportBuilder.monthlyOverview(month, rows, ZONE, bills = bills).expense)
+        }
+        assertEquals("tháng này vẫn phải giữ tiền", 0L to 1_000_000L, MonthPlan.build(dec, rows.take(1), groups, emptyList(), bills, today, ZONE).let { it.otherBillsPaid to it.otherBillsDue })
+        val year = report(PeriodKind.YEAR, today)
+        assertEquals("cột của năm bằng báo cáo tháng", listOf(813_832L, 900_000L), year.buckets.takeLast(2).map { it.expense })
+        assertEquals(year.expense, year.buckets.sumOf { it.expense })
+        assertEquals("xem theo ngày thì theo ngày trả", 813_832L, report(PeriodKind.DAY, LocalDate.of(2026, 12, 3)).expense)
+    }
+
+    @Test fun repaymentOfALateBillIsCountedOnce() {
+        val groups = MonthPlan.DEFAULTS.mapIndexed { i, g -> g.copy(id = i + 1L) }
+        val nov = YearMonth.of(2026, 11); val dec = YearMonth.of(2026, 12)
+        val bills = listOf(MonthlyBillEntity(1, "Tiền điện", 1_000_000, 28, startMonth = nov.toIndex(), endMonth = nov.toIndex()))
+        val bill = tx(1, amount = 800_000, time = at("2026-12-03T10:00:00")).copy(billId = 1, billMonth = nov.toIndex(), owed = 300_000, reimbursed = 300_000)
+        val back = tx(2, direction = Direction.IN, amount = 300_000, time = at("2026-12-04T10:00:00")).copy(repaysId = 1)
+        fun left(month: YearMonth, vararg t: TransactionEntity) = MonthPlan.build(month, t.toList(), groups, emptyList(), bills, today, ZONE).left
+        val left = listOf(nov, dec).map { left(it, bill, back) - left(it, bill.copy(id = 9, amount = 0, owed = 0, reimbursed = 0)) }
+        assertEquals(listOf(-800_000L, 300_000L), left)
     }
 
     @Test fun depositsCanGoToTheShortTermFund() {

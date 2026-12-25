@@ -1,6 +1,7 @@
 package vn.personal.sochitieu.domain
 
 import vn.personal.sochitieu.data.CategoryEntity
+import vn.personal.sochitieu.data.MonthlyBillEntity
 import vn.personal.sochitieu.data.TransactionEntity
 import java.time.LocalDate
 import java.time.YearMonth
@@ -72,11 +73,14 @@ object ReportBuilder {
             }
     }
 
-    fun monthlyOverview(month: YearMonth, all: List<TransactionEntity>, zone: ZoneId, cycle: MonthCycle = MonthCycle()): MonthlyOverview {
+    fun monthlyOverview(
+        month: YearMonth, all: List<TransactionEntity>, zone: ZoneId, cycle: MonthCycle = MonthCycle(), bills: List<MonthlyBillEntity> = emptyList(),
+    ): MonthlyOverview {
+        val at = MonthlyBills.reportedAt(bills, zone, cycle)
         val currentRange = cycle.range(month, zone)
         val prevRange = cycle.range(month.minusMonths(1), zone)
-        val currentTxs = all.filter { it.occurredAt in currentRange }
-        val prevExpense = all.filter { it.occurredAt in prevRange }.sumOf(BudgetCalculator::spentOf)
+        val currentTxs = all.filter { at(it) in currentRange }
+        val prevExpense = all.filter { at(it) in prevRange }.sumOf(BudgetCalculator::spentOf)
         val visibleCount = currentTxs.count { it.type != TxType.TRANSFER || it.direction == Direction.OUT }
         return MonthlyOverview(
             month = month,

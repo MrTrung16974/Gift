@@ -5,6 +5,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import vn.personal.sochitieu.data.MonthlyBillEntity
+import vn.personal.sochitieu.data.PlanGroupEntity
+import vn.personal.sochitieu.domain.FixedCosts
 import vn.personal.sochitieu.data.BudgetEntity
 import vn.personal.sochitieu.data.CategoryEntity
 import vn.personal.sochitieu.data.CategoryRuleEntity
@@ -91,13 +94,33 @@ class DomainTest {
             tx(1, amount = 300_000), tx(2, amount = 500_000, type = TxType.TRANSFER, fee = 3_300),
             tx(3, direction = Direction.IN, amount = 900_000), tx(4, amount = 70_000, review = true),
         )
-        assertEquals(303_300L, BudgetCalculator.spent(b, txs, BudgetCalculator.range(BudgetPeriod.DAY, t0, ZONE)))
+        assertEquals(303_300L, BudgetCalculator.spent(b, txs, BudgetCalculator.range(BudgetPeriod.DAY, t0, ZONE), FixedCosts(emptyList(), emptyList(), emptyList())))
     }
 
     @Test fun categoryBudgetIgnoresOtherCategories() {
         val b = BudgetEntity(1, BudgetPeriod.DAY, 7, 1_000_000)
         val txs = listOf(tx(1, amount = 10, categoryId = 7), tx(2, amount = 20, categoryId = 8), tx(3, amount = 40))
-        assertEquals(10L, BudgetCalculator.spent(b, txs, BudgetCalculator.range(BudgetPeriod.DAY, t0, ZONE)))
+        assertEquals(10L, BudgetCalculator.spent(b, txs, BudgetCalculator.range(BudgetPeriod.DAY, t0, ZONE), FixedCosts(emptyList(), emptyList(), emptyList())))
+    }
+
+    @Test fun fixedCostsAreNotSpendingAgainstALimit() {
+        val groups = listOf(PlanGroupEntity(1, "Nhà", fixedAmount = 10_000_000), PlanGroupEntity(2, "Thực phẩm", percent = 9))
+        val categories = listOf(
+            CategoryEntity(1, "Tiền nhà", planGroupId = 1), CategoryEntity(2, "Ăn uống", planGroupId = 2), CategoryEntity(3, "Hóa đơn", isBill = true),
+        )
+        val fixed = FixedCosts(groups, categories, listOf(MonthlyBillEntity(1, "Suất ăn", 200_000, 5, categoryId = 2, startMonth = 0)))
+        val txs = listOf(
+            tx(1, amount = 9_000_000, categoryId = 1), tx(2, amount = 50_000, categoryId = 2), tx(3, amount = 800_000, categoryId = 3),
+            tx(4, amount = 200_000, categoryId = 2).copy(billId = 1, billMonth = 24323), tx(5, amount = 30_000),
+            tx(6, amount = 500_000, type = TxType.TRANSFER, fee = 3_300),
+        )
+        val day = BudgetCalculator.range(BudgetPeriod.DAY, t0, ZONE)
+        fun check(category: Long?) = BudgetEntity(1, BudgetPeriod.DAY, category, 1_000_000).let {
+            BudgetCalculator.spent(it, txs, day, fixed) to BudgetCalculator.leftOut(it, txs, day, fixed)
+        }
+        assertEquals("tổng chi", 83_300L to 10_000_000L, check(null))
+        assertEquals("khoản định kỳ trong danh mục chi tiêu", 50_000L to 200_000L, check(2))
+        assertEquals("hạn mức riêng cho hóa đơn", 800_000L to 0L, check(3))
     }
 
     @Test fun periodBoundaries() {

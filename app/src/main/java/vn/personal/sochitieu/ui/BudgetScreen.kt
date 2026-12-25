@@ -51,6 +51,7 @@ import vn.personal.sochitieu.data.BudgetEntity
 import vn.personal.sochitieu.data.CategoryEntity
 import vn.personal.sochitieu.domain.BudgetCalculator
 import vn.personal.sochitieu.domain.BudgetPeriod
+import vn.personal.sochitieu.domain.FixedCosts
 import vn.personal.sochitieu.domain.displayVnd
 import vn.personal.sochitieu.domain.toLocalDate
 import java.time.LocalDate
@@ -70,19 +71,22 @@ fun BudgetScreen(modifier: Modifier) {
     val budgets by observe { it.observeBudgets() }
     val txs by observeAllTransactions()
     val categories by observe { it.observeCategories() }
+    val bills by observe { it.observeBills() }
+    val groups by observe { it.observePlanGroups() }
 
     var editing by remember { mutableStateOf<BudgetEntity?>(null) }
     var deleting by remember { mutableStateOf<BudgetEntity?>(null) }
 
     val cycle by c.settings.monthCycle.collectAsStateWithLifecycle()
-    val evaluated = remember(budgets, txs, now, cycle) {
+    val fixed = remember(groups, categories, bills) { FixedCosts(groups, categories, bills) }
+    val evaluated = remember(budgets, txs, now, cycle, fixed) {
         budgets.map { b ->
             val range = BudgetCalculator.range(b.period, now, zone, cycle)
-            val spent = BudgetCalculator.spent(b, txs, range)
+            val spent = BudgetCalculator.spent(b, txs, range, fixed)
             val level = BudgetCalculator.level(spent, b.limitAmount)
             val endDate = (range.end - 1).toLocalDate(zone)
             val daysLeft = (ChronoUnit.DAYS.between(today, endDate) + 1).coerceAtLeast(1)
-            Triple(b, spent, level) to daysLeft
+            Triple(b, spent, level) to (daysLeft to BudgetCalculator.leftOut(b, txs, range, fixed))
         }
     }
 
@@ -105,7 +109,7 @@ fun BudgetScreen(modifier: Modifier) {
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("Hạn mức chi tiêu", style = MaterialTheme.typography.headlineSmall)
-                    Hint("Báo đỏ và gửi thông báo khi dùng đến 80% và 100%")
+                    Hint("Chỉ tính tiền chi tiêu, không tính chi phí cố định. Báo đỏ và gửi thông báo khi dùng đến 80% và 100%")
                 }
                 PrivacyToggleButton()
             }
@@ -185,7 +189,7 @@ fun BudgetScreen(modifier: Modifier) {
                 EmptyStateCard(
                     icon = AppIcons.Target,
                     title = "Chưa đặt hạn mức nào",
-                    subtitle = "Đặt giới hạn theo ngày, tuần hoặc tháng để luôn kiểm soát chi tiêu nhẹ nhàng. Chuyển khoản nội bộ không bị tính vào hạn mức.",
+                    subtitle = "Đặt giới hạn theo ngày, tuần hoặc tháng để luôn kiểm soát chi tiêu nhẹ nhàng. Tiền nhà, hóa đơn, khoản định kỳ và chuyển khoản nội bộ không bị tính vào hạn mức.",
                     actionLabel = "Tạo hạn mức đầu tiên",
                     onAction = { editing = BudgetEntity(period = BudgetPeriod.MONTH, limitAmount = 0) },
                 )
@@ -214,7 +218,8 @@ fun BudgetScreen(modifier: Modifier) {
                     }
                 }
             } else {
-                evaluated.forEach { (item, daysLeft) ->
+                evaluated.forEach { (item, extra) ->
+                    val (daysLeft, leftOut) = extra
                     val (b, spent, level) = item
                     val cat = categories.find { it.id == b.categoryId }
                     val title = cat?.name ?: "Tổng chi tiêu"
@@ -320,6 +325,7 @@ fun BudgetScreen(modifier: Modifier) {
                                 },
                                 fontWeight = if (level != BudgetCalculator.NONE) FontWeight.Medium else FontWeight.Normal,
                             )
+                            if (leftOut > 0) Hint("Không tính ${displayVnd(leftOut, hidden)} chi phí cố định")
                         }
                     }
                 }

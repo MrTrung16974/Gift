@@ -45,9 +45,16 @@ object BudgetCalculator {
         else -> 0
     }
 
-    fun spent(budget: BudgetEntity, txs: List<TransactionEntity>, range: TimeRange): Long =
+    private fun covered(budget: BudgetEntity, txs: List<TransactionEntity>, range: TimeRange) =
         txs.filter { it.occurredAt in range && (budget.categoryId == null || it.categoryId == budget.categoryId) }
-            .sumOf(::spentOf)
+
+    /** Tiền chi tiêu tính vào hạn mức, không gồm chi phí cố định. */
+    fun spent(budget: BudgetEntity, txs: List<TransactionEntity>, range: TimeRange, fixed: FixedCosts): Long =
+        covered(budget, txs, range).filterNot { fixed.leavesOut(budget, it) }.sumOf(::spentOf)
+
+    /** Chi phí cố định trong kỳ đã được bỏ ra khỏi [spent]. */
+    fun leftOut(budget: BudgetEntity, txs: List<TransactionEntity>, range: TimeRange, fixed: FixedCosts): Long =
+        covered(budget, txs, range).filter { fixed.leavesOut(budget, it) }.sumOf(::spentOf)
 
     fun level(spent: Long, limit: Long): Int = when {
         limit <= 0 -> NONE

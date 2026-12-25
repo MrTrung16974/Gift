@@ -86,7 +86,6 @@ data class SpendItem(
         const val NONE = "none"
         const val FEE = "fee"
         const val OTHER_BILLS = "gbills"
-        const val LATE_BILLS = "glate"
         const val UNASSIGNED = "gnone"
     }
 }
@@ -158,10 +157,13 @@ data class PeriodReport(
         ): PeriodReport {
             val all = if (bank == null) everything else everything.filter { it.bank == bank }
             val range = period.range(zone)
-            val txs = all.filter { it.occurredAt in range }.sortedBy { it.occurredAt }
+            // Xem theo tháng, năm thì hóa đơn nằm ở tháng nó đóng cho; xem ngày, tuần, khoảng tùy chọn thì theo ngày trả thật.
+            val byMonth = period.kind == PeriodKind.MONTH || period.kind == PeriodKind.YEAR
+            val at = if (byMonth) MonthlyBills.reportedAt(bills, zone, period.cycle) else { tx -> tx.occurredAt }
+            val txs = all.filter { at(it) in range }.sortedBy { it.occurredAt }
             val previousPeriod = period.previous(today).copy(kind = PeriodKind.CUSTOM)
             val previousRange = previousPeriod.range(zone)
-            val previous = all.filter { it.occurredAt in previousRange }
+            val previous = all.filter { at(it) in previousRange }
             return PeriodReport(
                 period = period,
                 income = txs.sumOf(ReportBuilder::incomeOf),
@@ -169,7 +171,7 @@ data class PeriodReport(
                 previous = previousPeriod,
                 previousExpense = previous.sumOf(BudgetCalculator::spentOf),
                 items = spending(txs, previous, categories, bills),
-                buckets = buckets(period, all, zone),
+                buckets = buckets(period, all, zone, at),
                 transfers = ReportBuilder.transfersIn(txs, everything),
                 savings = txs.filter { it.type == TxType.SAVING && !it.needsReview }.reversed(),
                 needsReview = txs.count { it.needsReview },
@@ -177,7 +179,7 @@ data class PeriodReport(
                 bank = bank,
                 banks = bankFlows(txs),
                 surplus = Splits.surplus(range, everything, bank),
-                planItems = if (groups.isEmpty()) emptyList() else spendingByGroup(txs, previous, groups, categories, bills, period.month.toIndex().takeIf { period.kind == PeriodKind.MONTH }),
+                planItems = if (groups.isEmpty()) emptyList() else spendingByGroup(txs, previous, groups, categories, bills),
                 savingItems = PlanPlacement(groups, categories, bills).let { placement ->
                     val byGroup = txs.filter { it.type == TxType.SAVING && !it.needsReview }.groupBy(placement::savingGroupOf)
                     groups.sortedWith(compareBy({ it.position }, { it.id })).map { it.name to Savings.setAside(byGroup[it.id].orEmpty()) }.filter { it.second > 0 }
@@ -236,13 +238,12 @@ data class PeriodReport(
         /** Như [spending] nhưng gom theo nhóm của Chia lương; bên trong mỗi nhóm là từng khoản định kỳ và danh mục. */
         fun spendingByGroup(
             txs: List<TransactionEntity>, previous: List<TransactionEntity>, groups: List<PlanGroupEntity>,
-            categories: List<CategoryEntity>, bills: List<MonthlyBillEntity>, month: Int? = null,
+            categories: List<CategoryEntity>, bills: List<MonthlyBillEntity>,
         ): List<SpendItem> {
             val placement = PlanPlacement(groups, categories, bills)
             val categoryById = categories.associateBy { it.id }
             fun groupKey(t: TransactionEntity) = placement.groupOf(t)?.let { "g$it" }
-                ?: if (placement.billOf(t) == null) SpendItem.UNASSIGNED
-                else if (month != null && MonthlyBills.isLate(t, month)) SpendItem.LATE_BILLS else SpendItem.OTHER_BILLS
+                ?: if (placement.billOf(t) == null) SpendItem.UNASSIGNED else SpendItem.OTHER_BILLS
             fun part(t: TransactionEntity): Pair<String, String> {
                 placement.billOf(t)?.let { return "b${it.id}" to it.name }
                 if (t.type == TxType.TRANSFER) return SpendItem.FEE to "Phí chuyển khoản"
@@ -252,7 +253,7 @@ data class PeriodReport(
             val now = txs.filter { BudgetCalculator.spentOf(it) > 0 }.groupBy(::groupKey)
             val (fixed, flexible) = groups.sortedWith(compareBy({ it.position }, { it.id })).partition { it.fixedAmount != null }
             fun rows(list: List<PlanGroupEntity>) = list.map { Triple("g${it.id}", it.name, it.fixedAmount != null) }
-            val order = rows(fixed) + Triple(SpendItem.OTHER_BILLS, "Khoản định kỳ khác", true) + Triple(SpendItem.LATE_BILLS, "Trả khoản tháng trước", true) + rows(flexible) +
+            val order = rows(fixed) + Triple(SpendItem.OTHER_BILLS, "Khoản định kỳ khác", true) + rows(flexible) +
                 Triple(SpendItem.UNASSIGNED, "Chưa xếp vào khoản nào", false)
             return order.mapNotNull { (key, name, isBill) ->
                 val list = now[key] ?: return@mapNotNull null
@@ -269,7 +270,7 @@ data class PeriodReport(
         }
 
         /** Xem một ngày thì vẽ 7 ngày gần nhất; kỳ dài thì gộp theo tháng hoặc năm để cột còn đọc được. */
-        fun buckets(period: ReportPeriod, all: List<TransactionEntity>, zone: ZoneId): List<Bucket> {
+        fun buckets(period: ReportPeriod, all: List<TransactionEntity>, zone: ZoneId, at: (TransactionEntity) -> Long = { it.occurredAt }): List<Bucket> {
             val from = if (period.kind == PeriodKind.DAY) period.to.minusDays(6) else period.from
             val days = ChronoUnit.DAYS.between(from, period.to) + 1
             val step: (LocalDate) -> LocalDate
@@ -292,7 +293,7 @@ data class PeriodReport(
             }
             return generateSequence(from) { step(it).takeIf { next -> next <= period.to } }.map { start ->
                 val range = rangeOf(start, minOf(step(start), period.to.plusDays(1)), zone)
-                val txs = all.filter { it.occurredAt in range }
+                val txs = all.filter { at(it) in range }
                 val (label, title) = name(start)
                 Bucket(label, title, txs.sumOf(ReportBuilder::incomeOf), txs.sumOf(BudgetCalculator::spentOf))
             }.toList()
