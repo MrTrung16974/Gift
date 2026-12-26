@@ -542,12 +542,15 @@ fun ReportScreen(modifier: Modifier) {
                     StatusPill("${report.shownItems.size} mục", palette.expense)
                 }
             }
+            if (report.billsCountedElsewhere > 0) {
+                Hint("Chưa gồm ${displayVnd(report.billsCountedElsewhere, hidden)} khoản định kỳ trả trong kỳ này nhưng đóng cho tháng khác, đã tính ở tháng đó.", Modifier.padding(top = 6.dp))
+            }
+            if (report.billsPaidElsewhere > 0) {
+                Hint("Gồm ${displayVnd(report.billsPaidElsewhere, hidden)} khoản định kỳ đóng cho tháng này nhưng trả sớm hoặc trễ, ngoài kỳ này.", Modifier.padding(top = 6.dp))
+            }
             if (report.items.isEmpty()) {
                 Hint("Chưa có khoản chi nào trong kỳ này.", Modifier.padding(top = 12.dp, bottom = 6.dp))
             } else {
-                if (report.otherMonthBills > 0) {
-                    Hint("Gồm ${displayVnd(report.otherMonthBills, hidden)} khoản định kỳ của tháng khác, vì ở đây tính theo ngày trả thật.", Modifier.padding(top = 6.dp))
-                }
                 Spacer(Modifier.height(14.dp))
                 SpendSection(report, categories, hidden, onOpen = { openTxId = it }) { tx, categoryId -> c.scope.launch { c.ledger.fillCategory(tx, categoryId) } }
                 report.savingItems.forEach { (name, amount) -> SavingsAside(name, amount) }

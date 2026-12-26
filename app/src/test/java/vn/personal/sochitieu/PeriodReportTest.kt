@@ -60,7 +60,7 @@ class PeriodReportTest {
         assertEquals(850_000L, build(whole).expense)
         assertEquals(build(period(PeriodKind.MONTH, nov.atDay(5))).expense, build(whole).expense)
         val part = build(custom("2026-12-01", "2026-12-10"))
-        assertEquals("không trọn tháng thì theo ngày trả, có ghi chú", 800_000L to 800_000L, part.expense to part.otherMonthBills)
+        assertEquals("không trọn tháng vẫn tính ở tháng đóng cho, có ghi chú", 0L to 800_000L, part.expense to part.billsCountedElsewhere)
         assertEquals("2026-10-01..2026-10-31", whole.previous(today).span())
         assertEquals("2026-12-01..2026-12-31", whole.shifted(1).span())
         assertEquals("2026-07-01..2026-08-31", custom("2026-09-01", "2026-10-31").shifted(-1).span())
@@ -157,7 +157,44 @@ class PeriodReportTest {
         val year = report(PeriodKind.YEAR, today)
         assertEquals("cột của năm bằng báo cáo tháng", listOf(813_832L, 900_000L), year.buckets.takeLast(2).map { it.expense })
         assertEquals(year.expense, year.buckets.sumOf { it.expense })
-        assertEquals("xem theo ngày thì theo ngày trả", 813_832L, report(PeriodKind.DAY, LocalDate.of(2026, 12, 3)).expense)
+        val paidDay = report(PeriodKind.DAY, LocalDate.of(2026, 12, 3))
+        assertEquals("ngày trả chỉ ghi chú", 0L to 813_832L, paidDay.expense to paidDay.billsCountedElsewhere)
+        val lastDay = report(PeriodKind.DAY, LocalDate.of(2026, 11, 30))
+        assertEquals("tính vào ngày cuối tháng 11", 813_832L to 813_832L, lastDay.expense to lastDay.billsPaidElsewhere)
+    }
+
+    @Test fun daysWeeksMonthsAndYearsAddUp() {
+        val dec = YearMonth.of(2026, 12)
+        val bills = listOf(MonthlyBillEntity(1, "Tiền điện", 1_000_000, 28, startMonth = 0), MonthlyBillEntity(2, "Bảo hiểm", 6_000_000, 5, startMonth = 0, everyMonths = 6, dueMonth = dec.toIndex()))
+        val start = LocalDate.of(2025, 11, 1)
+        // Mỗi ngày một khoản chi, một khoản thu; cứ 9 ngày một lần đóng cho tháng trước, tháng này hoặc tháng sau.
+        val rows = (0L..460L).flatMap { i ->
+            val day = start.plusDays(i)
+            val time = at("${day}T23:30:00")
+            listOfNotNull(
+                tx(i * 3 + 1, amount = 1_000 + i, time = time),
+                tx(i * 3 + 2, direction = Direction.IN, amount = 2_000 + i, time = time),
+                if (i % 9 == 0L) tx(i * 3 + 3, amount = 100_000 + i, time = time).copy(billId = 1 + i % 2, billMonth = YearMonth.from(day).toIndex() + (i / 9 % 3).toInt() - 1) else null,
+            )
+        }
+        val cycles = listOf(MonthCycle(), MonthCycle(5), MonthCycle(26), MonthCycle(26).withStart(dec, LocalDate.of(2026, 11, 24)))
+        for (cycle in cycles) {
+            fun totals(p: ReportPeriod) = PeriodReport.build(p, rows, emptyList(), bills, today, ZONE).let {
+                assertEquals("${p.label}: biểu đồ", if (p.kind == PeriodKind.DAY) it.expense else it.buckets.sumOf { b -> b.expense }, it.expense)
+                it.income to it.expense
+            }
+            fun sum(list: List<Pair<Long, Long>>) = list.sumOf { it.first } to list.sumOf { it.second }
+            fun days(from: LocalDate, to: LocalDate) = generateSequence(from) { d -> d.plusDays(1).takeIf { it <= to } }.map { totals(ReportPeriod.of(PeriodKind.DAY, it, cycle)) }.toList()
+            val year = ReportPeriod.of(PeriodKind.YEAR, cycle.start(YearMonth.of(2026, 1)), cycle)
+            val months = (1..12).map { ReportPeriod.of(PeriodKind.MONTH, cycle.start(YearMonth.of(2026, it)), cycle) }
+            assertEquals("$cycle: 12 tháng bằng năm", totals(year), sum(months.map(::totals)))
+            months.forEach { assertEquals("$cycle: các ngày bằng ${it.label}", totals(it), sum(days(it.from, it.to))) }
+            var week = ReportPeriod.of(PeriodKind.WEEK, year.from, cycle)
+            while (week.from <= year.to) {
+                assertEquals("$cycle: 7 ngày bằng ${week.label}", totals(week), sum(days(week.from, week.to)))
+                week = week.shifted(1)
+            }
+        }
     }
 
     @Test fun repaymentOfALateBillIsCountedOnce() {

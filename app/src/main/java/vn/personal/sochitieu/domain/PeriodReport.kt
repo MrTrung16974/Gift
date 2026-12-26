@@ -51,9 +51,6 @@ data class ReportPeriod(val kind: PeriodKind, val from: LocalDate, val to: Local
         return if (by.start(first) == from && by.end(last) == to) first to ChronoUnit.MONTHS.between(first, last) + 1 else null
     }
 
-    /** Hóa đơn nằm ở tháng nó đóng cho: xem tháng, năm, hoặc khoảng tùy chọn đúng trọn tháng, để cùng khoảng ngày luôn ra cùng số. */
-    val byMonth: Boolean get() = kind == PeriodKind.MONTH || kind == PeriodKind.YEAR || (kind == PeriodKind.CUSTOM && wholeMonths(cycle) != null)
-
     /** Lùi hoặc tiến [step] kỳ. Khoảng tùy chọn trọn tháng thì đi theo tháng: 1/11 – 30/11 lùi về 1/10 – 31/10. */
     fun shifted(step: Long): ReportPeriod = when (kind) {
         PeriodKind.DAY -> copy(from = from.plusDays(step), to = to.plusDays(step))
@@ -80,8 +77,8 @@ data class ReportPeriod(val kind: PeriodKind, val from: LocalDate, val to: Local
 
     companion object {
         fun of(kind: PeriodKind, date: LocalDate, cycle: MonthCycle = MonthCycle()): ReportPeriod = when (kind) {
-            PeriodKind.DAY, PeriodKind.CUSTOM -> ReportPeriod(kind, date, date)
-            PeriodKind.WEEK -> date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).let { ReportPeriod(kind, it, it.plusDays(6)) }
+            PeriodKind.DAY, PeriodKind.CUSTOM -> ReportPeriod(kind, date, date, cycle)
+            PeriodKind.WEEK -> date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).let { ReportPeriod(kind, it, it.plusDays(6), cycle) }
             PeriodKind.MONTH -> cycle.monthOf(date).let { ReportPeriod(kind, cycle.start(it), cycle.end(it), cycle) }
             PeriodKind.YEAR -> cycle.monthOf(date).year.let { ReportPeriod(kind, cycle.start(YearMonth.of(it, 1)), cycle.end(YearMonth.of(it, 12)), cycle) }
         }
@@ -159,8 +156,10 @@ data class PeriodReport(
     val savingItems: List<Pair<String, Long>> = emptyList(),
     /** Sổ đã có dữ liệu từ đầu kỳ trước; nếu không thì so sánh chỉ ra "tăng" giả. */
     val comparable: Boolean = true,
-    /** Hóa đơn của tháng khác nhưng trả trong kỳ này; chỉ có khi xem theo ngày trả thật. */
-    val otherMonthBills: Long = 0,
+    /** Khoản định kỳ trả trong kỳ này nhưng tính ở kỳ khác, vì đóng cho tháng khác; không nằm trong [expense]. */
+    val billsCountedElsewhere: Long = 0,
+    /** Khoản định kỳ trả ngoài kỳ này nhưng đóng cho tháng này; đã nằm trong [expense]. */
+    val billsPaidElsewhere: Long = 0,
 ) {
     /** Danh sách để hiện cho người dùng. */
     val shownItems get() = planItems.ifEmpty { items }
@@ -189,9 +188,8 @@ data class PeriodReport(
         ): PeriodReport {
             val all = if (bank == null) everything else everything.filter { it.bank == bank }
             val range = period.range(zone)
-            // Ngày, tuần, khoảng tùy chọn không trọn tháng thì hóa đơn theo ngày trả thật.
-            val reportedAt = MonthlyBills.reportedAt(bills, zone, period.cycle)
-            val at = if (period.byMonth) reportedAt else { tx -> tx.occurredAt }
+            // Mọi loại kỳ dùng chung một cách xếp ngày, để các ngày cộng lại bằng tháng và các tháng cộng lại bằng năm.
+            val at = MonthlyBills.reportedAt(bills, zone, period.cycle)
             val txs = all.filter { at(it) in range }.sortedBy { it.occurredAt }
             val previousPeriod = period.previous(today).copy(kind = PeriodKind.CUSTOM)
             val previousRange = previousPeriod.range(zone)
@@ -217,7 +215,8 @@ data class PeriodReport(
                     groups.sortedWith(compareBy({ it.position }, { it.id })).map { it.name to Savings.setAside(byGroup[it.id].orEmpty()) }.filter { it.second > 0 }
                 },
                 comparable = hasDataFrom(previousPeriod, everything, zone),
-                otherMonthBills = if (period.byMonth) 0 else txs.filter { reportedAt(it) != it.occurredAt }.sumOf(BudgetCalculator::spentOf),
+                billsCountedElsewhere = all.filter { it.occurredAt in range && at(it) !in range }.sumOf(BudgetCalculator::spentOf),
+                billsPaidElsewhere = txs.filter { it.occurredAt !in range }.sumOf(BudgetCalculator::spentOf),
             )
         }
 
@@ -320,7 +319,7 @@ data class PeriodReport(
                 }
                 days <= 731 -> {
                     // Từng cột của năm phải bằng đúng báo cáo của tháng đó.
-                    val cycle = if (period.byMonth) period.cycle else MonthCycle()
+                    val cycle = period.cycle
                     step = { cycle.start(cycle.monthOf(it).plusMonths(1)) }
                     name = { date ->
                         val month = cycle.monthOf(date)

@@ -48,9 +48,12 @@ data class MonthlyOverview(
 object ReportBuilder {
     fun incomeOf(tx: TransactionEntity) = if (tx.type == TxType.INCOME && !tx.needsReview && !Splits.isRepayment(tx)) tx.amount else 0
 
-    fun daily(date: LocalDate, all: List<TransactionEntity>, categories: List<CategoryEntity>, zone: ZoneId): DailyReport {
+    /** @param at xem [MonthlyBills.reportedAt]; truyền vào để khớp với trang Báo cáo theo ngày. */
+    fun daily(
+        date: LocalDate, all: List<TransactionEntity>, categories: List<CategoryEntity>, zone: ZoneId, at: (TransactionEntity) -> Long = { it.occurredAt },
+    ): DailyReport {
         val range = dayRange(date, zone)
-        val txs = all.filter { it.occurredAt in range }
+        val txs = all.filter { at(it) in range }
         val billIds = categories.filter { it.isBill }.map { it.id }.toSet()
         val transfers = transfersIn(txs, all)
         return DailyReport(

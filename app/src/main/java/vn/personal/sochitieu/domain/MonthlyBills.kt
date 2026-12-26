@@ -89,7 +89,7 @@ object MonthlyBills {
     fun isPayment(tx: TransactionEntity) = tx.billId != null && tx.direction == Direction.OUT && (tx.type == TxType.EXPENSE || tx.type == TxType.SAVING)
 
     /**
-     * Thời điểm để xếp giao dịch vào tháng khi xem theo tháng hoặc năm. Khoản định kỳ hàng tháng nằm ở tháng nó đóng cho:
+     * Thời điểm để xếp giao dịch vào kỳ báo cáo, dùng chung cho ngày, tuần, tháng, năm để các số luôn cộng khớp. Khoản định kỳ hàng tháng nằm ở tháng nó đóng cho:
      * trả trễ thì tính vào ngày cuối của tháng đó, trả sớm thì vào ngày đầu. Khoản kỳ dài và mọi giao dịch khác theo ngày thật.
      */
     fun reportedAt(bills: List<MonthlyBillEntity>, zone: ZoneId, cycle: MonthCycle = MonthCycle()): (TransactionEntity) -> Long {

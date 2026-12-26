@@ -89,7 +89,9 @@ class DailyReportWorker(context: Context, params: WorkerParameters) : CoroutineW
         val date = inputData.getString(Work.KEY_DATE)?.let { Work.reportDate(LocalDate.parse(it), c.settings.reportHour) } ?: LocalDate.now(zone)
         val all = c.dao.transactions()
         val categories = c.dao.categories()
-        val report = ReportBuilder.daily(date, all, categories, zone)
+        // Cùng cách xếp ngày với trang Báo cáo, để hai nơi ra cùng số.
+        val at = MonthlyBills.reportedAt(c.dao.bills(), zone, c.settings.monthCycle.value)
+        val report = ReportBuilder.daily(date, all, categories, zone, at)
 
         val late = c.settings.lastReportAt.takeIf { it > 0 }?.let { last ->
             val lastDay = dayRange(last.toLocalDate(zone), zone)
@@ -98,7 +100,10 @@ class DailyReportWorker(context: Context, params: WorkerParameters) : CoroutineW
 
         val lines = buildList {
             add("Thu ${formatVnd(report.income)} · Chi ${formatVnd(report.expense)}")
-            val dayTxs = dayRange(date, zone).let { r -> all.filter { it.occurredAt in r } }
+            val day = dayRange(date, zone)
+            val dayTxs = all.filter { at(it) in day }
+            val elsewhere = all.filter { it.occurredAt in day && at(it) !in day }.sumOf(BudgetCalculator::spentOf)
+            if (elsewhere > 0) add("Trả khoản định kỳ của tháng khác: ${formatVnd(elsewhere)}, tính ở tháng đó")
             val items = PeriodReport.spending(dayTxs, emptyList(), categories, c.dao.bills())
             items.take(4).forEach { add("• ${it.name}: ${formatVnd(it.amount)}") }
             if (items.size > 4) add("• ${items.size - 4} mục khác: ${formatVnd(items.drop(4).sumOf { it.amount })}")
