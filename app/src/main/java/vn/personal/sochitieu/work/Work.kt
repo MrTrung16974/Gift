@@ -119,7 +119,7 @@ class DailyReportWorker(context: Context, params: WorkerParameters) : CoroutineW
                 val range = BudgetCalculator.range(b.period, dayRange(date, zone).start, zone, c.settings.monthCycle.value)
                 val left = limit - BudgetCalculator.spent(b, all, range, fixed)
                 val name = b.categoryId?.let { id -> categories.find { it.id == id }?.name } ?: "Tổng"
-                add("Hạn mức $name/${b.period.label.lowercase()}: " + if (left >= 0) (if (limit > 0) "còn ${left * 100 / limit}%" else "hết tiền để chia") else "vượt ${formatVnd(-left)}")
+                add("Hạn mức $name/${b.period.label.lowercase()}: " + if (left >= 0) (if (limit > 0) "còn ${left * 100 / limit}%" else "không có tiền để chia") else "vượt ${formatVnd(-left)}")
             }
             val today = LocalDate.now(zone)
             MonthlyBills.needingAttention(c.dao.bills(), all, today, c.settings.monthCycle.value).forEach {

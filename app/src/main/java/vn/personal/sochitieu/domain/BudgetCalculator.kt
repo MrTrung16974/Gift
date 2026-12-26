@@ -44,13 +44,13 @@ data class BudgetSnapshot(
     val level: Int,
     val entries: List<BudgetEntry>,
     val excludedEntries: List<BudgetEntry>,
-    /** Cách tính ra hạn mức hôm nay khi hạn mức tự chia tiền còn lại; [budget] khi đó đã mang mức vừa tính. */
+    /** Cách tính ra hạn mức hôm nay khi hạn mức tự chia tiền của tháng; [budget] khi đó đã mang mức vừa tính. */
     val share: DailyShare? = null,
 ) {
     /** Hạn mức tự chia nhưng chưa có gì để chia. */
     val isWaiting: Boolean get() = budget.autoDaily && share == null
 
-    /** Tháng này không còn tiền để chia. */
+    /** Tháng này không có tiền để chia. */
     val nothingToShare: Boolean get() = share?.amount == 0L
     val remaining: Long get() = budget.limitAmount - spent
     val percent: Int get() = if (budget.limitAmount > 0) (spent * 100 / budget.limitAmount).coerceIn(0L, 9999L).toInt() else if (level == BudgetCalculator.EXCEEDED) 100 else 0
@@ -121,7 +121,7 @@ object BudgetCalculator {
         else -> NONE
     }
 
-    /** Hạn mức tự chia có thể bằng 0 khi tháng đã hết tiền; tiêu thêm lúc đó là vượt. [limit] null là chưa tính được. */
+    /** Hạn mức tự chia có thể bằng 0 khi tháng không có tiền để chia; tiêu thêm lúc đó là vượt. [limit] null là chưa tính được. */
     fun level(budget: BudgetEntity, spent: Long, limit: Long?): Int = when {
         limit == null -> NONE
         budget.autoDaily && limit <= 0 -> if (spent > 0) EXCEEDED else NONE

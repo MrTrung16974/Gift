@@ -594,7 +594,7 @@ private fun FocalBudgetHero(
                     Text(
                         when {
                             snapshot.remaining < 0 -> "Đã vượt hạn mức"
-                            snapshot.nothingToShare -> "Tháng này hết tiền để chia"
+                            snapshot.nothingToShare -> "Tháng này không có tiền để chia"
                             snapshot.remaining == 0L -> "Đã chạm hạn mức"
                             else -> "Còn được tiêu"
                         },
@@ -1029,7 +1029,7 @@ private fun BudgetCard(
                             if (snapshot.daysLeft > 1) "Sắp chạm trần · gợi ý ≤ ${displayVnd(snapshot.dailyAllowance, hidden)}/ngày"
                             else "Sắp chạm trần · chỉ còn ${displayVnd(snapshot.remaining, hidden)} hôm nay"
                         snapshot.nothingToShare ->
-                            "Tháng này hết tiền để chia"
+                            "Tháng này không có tiền để chia"
                         snapshot.isFastPace ->
                             "Chi nhanh hơn lịch · dự kiến ~${displayVnd(snapshot.projectedSpent, hidden)} cuối kỳ"
                         snapshot.daysLeft > 1 ->
@@ -1706,7 +1706,7 @@ private fun BudgetEditorSheet(
         }
     }
 
-    // Chia tiền còn lại chỉ có nghĩa với hạn mức ngày.
+    // Chia đều tiền của tháng chỉ có nghĩa với hạn mức ngày.
     val auto = budget.autoDaily && budget.period == BudgetPeriod.DAY
     val share = remember(auto, budget.categoryId, existingBudgets, txs, today, shares) {
         if (auto) shares.of(budget, existingBudgets.filter { it.id != initial.id }, txs, today) else null
@@ -1844,7 +1844,7 @@ private fun BudgetEditorSheet(
             ) {
                 duplicate?.let { existing ->
                     val name = categories.find { it.id == existing.categoryId }?.name ?: "Tổng chi tiêu"
-                    val current = if (existing.autoDaily) "Hạn mức đó đang chia tiền còn lại theo ngày" else "Mức hiện tại là ${displayVnd(existing.limitAmount, hidden)}"
+                    val current = if (existing.autoDaily) "Hạn mức đó đang chia đều tiền của tháng theo ngày" else "Mức hiện tại là ${displayVnd(existing.limitAmount, hidden)}"
                     NoticeBanner(
                         icon = AppIcons.AlertTriangle,
                         tint = palette.warning,
@@ -1908,7 +1908,7 @@ private fun BudgetEditorSheet(
                 }
             }
 
-            // 4. Hạn mức ngày: số tiền cố định, hoặc tự chia đều tiền còn lại của tháng
+            // 4. Hạn mức ngày: số tiền cố định, hoặc tự chia đều tiền được chia cho cả tháng
             if (budget.period == BudgetPeriod.DAY) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Cách đặt mức", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1919,7 +1919,7 @@ private fun BudgetEditorSheet(
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                             .padding(4.dp),
                     ) {
-                        listOf(false to "Số tiền cố định", true to "Chia tiền còn lại").forEach { (value, label) ->
+                        listOf(false to "Số tiền cố định", true to "Chia đều cả tháng").forEach { (value, label) ->
                             val active = auto == value
                             Box(
                                 Modifier
@@ -1957,14 +1957,14 @@ private fun BudgetEditorSheet(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                             )
                             Text(
-                                "Tính lại mỗi ngày: hôm nay tiêu ít thì các ngày sau được nhiều hơn, và ngược lại.",
+                                "Ngày nào cũng cùng một mức, không đổi theo số đã tiêu. Mức chỉ đổi khi tiền lương, cách chia hoặc hạn mức tháng đổi.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
                             )
                         } else {
                             Text(
                                 if (budget.categoryId == null) "Tháng này chưa có lương nên chưa có tiền để chia. Cứ lưu, mức mỗi ngày sẽ tự tính khi có lương."
-                                else "Mục này chưa có hạn mức tháng nên chưa biết còn lại bao nhiêu. Hãy đặt hạn mức tháng cho mục này trước.",
+                                else "Mục này chưa có hạn mức tháng nên chưa có số tiền để chia. Hãy đặt hạn mức tháng cho mục này trước.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                             )
@@ -2068,7 +2068,7 @@ private fun leftOutLabel(snapshot: BudgetSnapshot): String =
     if (snapshot.budget.categoryId == null) "chi cố định, để dành, nợ" else "chi phí cố định"
 
 private fun shareText(share: DailyShare, hidden: Boolean): String =
-    "Đầu ngày còn ${displayVnd(share.pot, hidden)} ${if (share.fromPlan) "khả dụng (đã trừ để dành)" else "trong hạn mức tháng"}, chia ${share.days} ngày"
+    "${if (share.fromPlan) "Lương chia cho chi tiêu" else "Hạn mức tháng"} ${displayVnd(share.pot, hidden)}, chia đều ${share.days} ngày"
 
 private fun formatPercent(percent: Int): String = if (percent > 999) "999%+" else "$percent%"
 
