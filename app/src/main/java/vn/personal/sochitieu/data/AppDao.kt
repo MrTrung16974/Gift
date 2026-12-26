@@ -22,8 +22,12 @@ interface AppDao {
     @Query("SELECT * FROM transactions ORDER BY id") suspend fun transactions(): List<TransactionEntity>
     @Query("SELECT * FROM transactions WHERE occurredAt >= :from AND occurredAt < :until")
     suspend fun transactionsBetween(from: Long, until: Long): List<TransactionEntity>
-    /** Đủ để tính hạn mức và kế hoạch của kỳ này: giao dịch trong kỳ, mọi lần đóng khoản định kỳ, mọi lần chọn tiền đem chia. */
-    @Query("SELECT * FROM transactions WHERE (occurredAt >= :from AND occurredAt < :until) OR billId IS NOT NULL OR inPlan IS NOT NULL")
+    /**
+     * Đủ để tính hạn mức và kế hoạch của kỳ này: giao dịch trong kỳ, mọi lần đóng khoản định kỳ, mọi lần chọn tiền đem chia,
+     * mọi khoản được trả lại cùng tiền trả lại (có thể nằm ở hai tháng khác nhau, xem Splits.carried).
+     */
+    @Query("""SELECT * FROM transactions WHERE (occurredAt >= :from AND occurredAt < :until) OR billId IS NOT NULL OR inPlan IS NOT NULL
+        OR repaysId IS NOT NULL OR id IN (SELECT repaysId FROM transactions WHERE repaysId IS NOT NULL)""")
     suspend fun transactionsForAlerts(from: Long, until: Long): List<TransactionEntity>
     @Query("SELECT * FROM transactions WHERE type = 'INCOME' AND repaysId IS NULL AND inPlan IS NULL") suspend fun unmarkedIncome(): List<TransactionEntity>
     @Query("SELECT * FROM transactions WHERE categoryId IS NOT NULL AND categorySource = 'NONE' AND billId IS NULL") suspend fun unlabelledPicks(): List<TransactionEntity>

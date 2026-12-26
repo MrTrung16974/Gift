@@ -175,6 +175,12 @@ data class PeriodReport(
     val expenseDeltaPercent: Int? get() = if (comparable) percentChange(expense, previousExpense) else null
 
     companion object {
+        /** Sổ phải có dữ liệu từ đầu kỳ trước, nếu không thì so sánh chỉ ra "tăng" giả. */
+        fun hasDataFrom(previous: ReportPeriod, everything: List<TransactionEntity>, zone: ZoneId): Boolean {
+            val firstDay = everything.minOfOrNull { it.occurredAt }?.toLocalDate(zone) ?: return false
+            return firstDay <= previous.from.plusDays(previous.days / 10)
+        }
+
         fun percentChange(now: Long, before: Long): Int? = if (before > 0) ((now - before) * 100 / before).toInt() else null
 
         fun build(
@@ -190,7 +196,6 @@ data class PeriodReport(
             val previousPeriod = period.previous(today).copy(kind = PeriodKind.CUSTOM)
             val previousRange = previousPeriod.range(zone)
             val previous = all.filter { at(it) in previousRange }
-            val firstDay = everything.minOfOrNull { it.occurredAt }?.toLocalDate(zone)
             return PeriodReport(
                 period = period,
                 income = txs.sumOf(ReportBuilder::incomeOf),
@@ -211,7 +216,7 @@ data class PeriodReport(
                     val byGroup = txs.filter { it.type == TxType.SAVING && !it.needsReview }.groupBy(placement::savingGroupOf)
                     groups.sortedWith(compareBy({ it.position }, { it.id })).map { it.name to Savings.setAside(byGroup[it.id].orEmpty()) }.filter { it.second > 0 }
                 },
-                comparable = firstDay != null && firstDay <= previousPeriod.from.plusDays(previousPeriod.days / 10),
+                comparable = hasDataFrom(previousPeriod, everything, zone),
                 otherMonthBills = if (period.byMonth) 0 else txs.filter { reportedAt(it) != it.occurredAt }.sumOf(BudgetCalculator::spentOf),
             )
         }

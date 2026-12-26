@@ -325,7 +325,7 @@ fun PlanVersusSpending(plan: MonthPlan, expense: Long) {
                     HorizontalDivider(color = palette.subtleDivider)
                     Spacer(Modifier.height(2.dp))
                     CompareRow("Đã chi và để dành", plan.flexibleUsed - plan.fromExtra)
-                    if (plan.fromExtra > 0) CompareRow("Để dành từ thưởng, thu khác", plan.fromExtra, "+", MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (plan.fromExtra > 0) CompareRow("Lấy từ thưởng, thu khác", plan.fromExtra, "+", MaterialTheme.colorScheme.onSurfaceVariant)
                     if (plan.fixedPaid > 0) CompareRow("Phải đóng, đã đóng", plan.fixedPaid, "+", palette.expense)
                     if (saved != 0L) CompareRow("Để dành, không phải chi", saved, "−", palette.income)
                     if (plan.paidFromBefore > 0) CompareRow("Đóng bằng tiền để ra từ trước", plan.paidFromBefore, "+", palette.transfer)

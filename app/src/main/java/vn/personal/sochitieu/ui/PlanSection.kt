@@ -187,10 +187,11 @@ fun PlanHero(plan: MonthPlan, needsReview: Int, today: LocalDate? = null) = Hero
                 HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
                 HeroRow(
                     label = "Phải đóng",
-                    amount = plan.fixedCost,
+                    amount = plan.fixedFromSalary,
                     sign = "−",
                     color = Color.White,
-                    detail = "Đã đóng ${displayVnd(plan.fixedPaid, hidden)}",
+                    detail = "Đã đóng ${displayVnd((plan.fixedPaid - plan.fixedFromExtra).coerceAtLeast(0), hidden)}" +
+                        if (plan.fixedFromExtra > 0) "\nChưa kể ${displayVnd(plan.fixedFromExtra, hidden)} lấy từ thưởng, thu khác" else "",
                 )
                 HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
                 HeroRow(
@@ -199,7 +200,7 @@ fun PlanHero(plan: MonthPlan, needsReview: Int, today: LocalDate? = null) = Hero
                     sign = "−",
                     color = Color.White,
                     detail = listOfNotNull(
-                        if (plan.fromExtra > 0) "Chưa kể ${displayVnd(plan.fromExtra, hidden)} để dành từ thưởng, thu khác" else null,
+                        if (plan.fromExtra > 0) "Chưa kể ${displayVnd(plan.fromExtra, hidden)} lấy từ thưởng, thu khác" else null,
                         if (plan.waiting > 0) "Đang chờ người khác trả lại ${displayVnd(plan.waiting, hidden)}" else null,
                     ).joinToString("\n").ifEmpty { null },
                 )
@@ -314,7 +315,8 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onOpen: (Long) -> Unit, 
                         fontWeight = FontWeight.SemiBold,
                     )
                     if (plan.otherIncome > 0) {
-                        Hint("Để riêng ${money(plan.otherIncome)} thưởng và thu khác")
+                        val spentExtra = plan.fixedFromExtra + plan.fromExtra
+                        Hint("Để riêng ${money(plan.otherIncome)} thưởng và thu khác" + if (spentExtra > 0) ", đã dùng ${money(spentExtra)}" else "")
                     } else {
                         Hint("Chạm để chọn khoản thu đem chia")
                     }
@@ -329,24 +331,27 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onOpen: (Long) -> Unit, 
         PlanStepHeader(
             step = 1,
             title = "Phải đóng",
-            detail = "Giữ riêng ${money(plan.fixedCost)}, không tiêu vào",
-            badge = money(plan.fixedCost),
+            detail = "Giữ riêng ${money(plan.fixedFromSalary)} tiền lương, không tiêu vào",
+            badge = money(plan.fixedFromSalary),
         )
         Spacer(Modifier.height(4.dp))
         fixed.forEachIndexed { idx, line ->
             if (idx > 0) HorizontalDivider(color = palette.subtleDivider)
-            val cost = maxOf(line.planned, line.used + line.due)
+            // Phần trả bằng thưởng, thu khác tính riêng, không nằm trong số của lương.
+            val cost = maxOf(line.planned, line.used + line.due) - line.fromExtra
+            val paid = (line.used - line.fromExtra).coerceAtLeast(0)
             val visual = categoryVisual(line.group.name, palette, isBill = true)
             PlanRow(
                 name = line.group.name,
                 icon = visual.icon,
                 accent = visual.color,
                 value = money(cost),
-                done = line.used,
+                done = paid,
                 total = cost,
-                detail = "Đã đóng ${money(line.used)}${countText(line.entries)}" + if (cost > line.planned) ", vượt ${money(cost - line.planned)} so với dự định" else "",
-                warn = cost > line.planned,
+                detail = "Đã đóng ${money(paid)}${countText(line.entries)}" + if (cost > line.planned) ", vượt ${money(cost - line.planned)} so với dự định" else "",
+                warn = line.isShort,
                 onClick = { onOpen(line.group.id) },
+                note = extraNote(line.fromExtra, ::money),
             )
         }
         if (plan.otherBills > 0) {
@@ -404,9 +409,10 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onOpen: (Long) -> Unit, 
         val savings = line.group.isSavings
         // Để dành, đầu tư, quỹ: vượt phần được chia là tốt, nên hiện xanh.
         val buildsUp = line.buildsUp
-        val spent = "${if (buildsUp) "Đã để dành" else "Đã dùng"} ${money(line.used)}"
+        val spent = "${if (buildsUp) "Đã để dành" else "Đã dùng"} ${money((line.used - line.fromExtra).coerceAtLeast(0))}"
+        val remaining = line.remaining + line.fromExtra
         val paidBack = line.entries.sumOf { minOf(it.tx.reimbursed, it.tx.amount) }
-        val over = line.planned > 0 && line.remaining < 0 && !buildsUp
+        val over = line.planned > 0 && remaining < 0 && !buildsUp
         val alarm = when {
             line.level == BudgetCalculator.NONE -> null
             line.remaining < 0 -> "ĐÃ VƯỢT"
@@ -424,19 +430,19 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onOpen: (Long) -> Unit, 
             icon = visual.icon,
             accent = visual.color,
             value = when {
-                line.planned == 0L -> money(line.used + line.due)
-                over -> "vượt ${money(-line.remaining)}"
-                savingsDone -> if (line.remaining < 0) "✓ vượt ${money(-line.remaining)}" else "✓ Đã đủ"
+                line.planned == 0L -> money(line.used + line.due - line.fromExtra)
+                over -> "vượt ${money(-remaining)}"
+                savingsDone -> if (remaining < 0) "✓ vượt ${money(-remaining)}" else "✓ Đã đủ"
                 buildsUp -> "cần thêm ${money(line.remaining)}"
-                else -> "còn ${money(line.remaining)}"
+                else -> "còn ${money(remaining)}"
             },
-            done = line.used + line.due,
+            done = line.used + line.due - line.fromExtra,
             total = line.planned,
             detail = if (line.planned > 0) "$spent / ${money(line.planned)}" else "$spent, khoản này không được chia tiền",
             note = listOfNotNull(
                 if (paidBack > 0) "Đã cộng lại ${money(paidBack)} người khác trả" else null,
                 if (line.due > 0) "Đang giữ ${money(line.due)} cho khoản định kỳ" else null,
-                if (savings && plan.fromExtra > 0) "Trong đó ${money(plan.fromExtra)} lấy từ thưởng, thu khác" else null,
+                extraNote(line.fromExtra, ::money),
             ).joinToString("\n").ifEmpty { null },
             warn = over || line.level != BudgetCalculator.NONE,
             positive = savingsDone,
@@ -605,6 +611,9 @@ private fun PlanRow(
 const val PLAN_OTHER_BILLS = -1L
 const val PLAN_UNASSIGNED = -2L
 
+private fun extraNote(amount: Long, money: (Long) -> String): String? =
+    if (amount > 0) "Thêm ${money(amount)} từ thưởng, thu khác: tính riêng, không trừ vào lương" else null
+
 private fun countText(entries: List<PlanEntry>) = if (entries.isEmpty()) "" else " · ${entries.size} giao dịch"
 
 /** Mọi giao dịch và khoản chưa đóng làm nên con số của một dòng trong kế hoạch. */
@@ -676,7 +685,7 @@ fun PlanEntriesSheet(
                     // Thẻ tóm tắt tiến độ của khoản (khi có định mức chia)
                     if (line != null && line.planned > 0) {
                         val isAlarm = line.level != BudgetCalculator.NONE
-                        val isOver = line.remaining < 0 && !line.buildsUp
+                        val isOver = line.isShort && !line.buildsUp
                         val accent = when {
                             isAlarm -> palette.alarm
                             isOver -> palette.critical
@@ -729,6 +738,10 @@ fun PlanEntriesSheet(
                                 }
                             }
                         }
+                    }
+
+                    if (line != null && line.fromExtra > 0) {
+                        Hint("Gồm ${displayVnd(line.fromExtra, hidden)} từ thưởng, thu khác: tính riêng, không trừ vào lương.")
                     }
 
                     EntriesHeader(

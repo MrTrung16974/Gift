@@ -72,7 +72,7 @@ object ReportWorkbook {
             if (plan.unassigned > 0) add(listOf(Text("Chưa xếp vào khoản nào"), null, null, Money(plan.unassigned)))
             add(emptyList())
             add(listOf(Text("Chi phí cố định"), percent(plan.fixedCost), Money(plan.fixedCost)))
-            if (plan.fromExtra > 0) add(listOf(Text("Để dành từ thưởng, thu khác"), null, Money(plan.fromExtra)))
+            (plan.fixedFromExtra + plan.fromExtra).takeIf { it > 0 }?.let { add(listOf(Text("Trả bằng thưởng, thu khác"), null, Money(it))) }
             if (plan.returned != 0L) add(listOf(Text("Tiền trả lại, khác tháng hoặc trả dư"), null, Money(plan.returned)))
             add(listOf(Text("Số dư còn lại", bold = true), percent(plan.left), Money(plan.left, bold = true)))
         }

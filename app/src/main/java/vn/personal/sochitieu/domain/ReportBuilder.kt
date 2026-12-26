@@ -33,14 +33,16 @@ data class MonthlyOverview(
     val setAside: Long,
     /** Tiền trả dư hoặc hoàn tiền chưa gắn: không phải thu nhập nhưng vẫn là tiền vào. */
     val surplus: Long = 0,
+    /** Sổ đã có dữ liệu từ đầu tháng trước, nên so sánh được. */
+    val comparable: Boolean = true,
 ) {
     val net: Long get() = income - expense - setAside + surplus
 
     /** Tỷ lệ tiết kiệm (% của thu), null nếu chưa có thu nhập trong tháng. */
     val savingsRate: Int? get() = if (income > 0) ((income - expense) * 100 / income).toInt() else null
 
-    /** Biến động chi tiêu so với tháng trước (%), null nếu tháng trước chưa có chi. */
-    val expenseDeltaPercent: Int? get() = if (prevExpense > 0) ((expense - prevExpense) * 100 / prevExpense).toInt() else null
+    /** Biến động chi tiêu so với tháng trước (%), null nếu tháng trước chưa có chi hoặc thiếu dữ liệu. */
+    val expenseDeltaPercent: Int? get() = if (comparable && prevExpense > 0) ((expense - prevExpense) * 100 / prevExpense).toInt() else null
 }
 
 object ReportBuilder {
@@ -73,12 +75,15 @@ object ReportBuilder {
             }
     }
 
+    /** Tháng chưa hết vào [today] thì chỉ so với cùng số ngày của tháng trước, giống trang Báo cáo. */
     fun monthlyOverview(
         month: YearMonth, all: List<TransactionEntity>, zone: ZoneId, cycle: MonthCycle = MonthCycle(), bills: List<MonthlyBillEntity> = emptyList(),
+        today: LocalDate = cycle.end(month),
     ): MonthlyOverview {
         val at = MonthlyBills.reportedAt(bills, zone, cycle)
         val currentRange = cycle.range(month, zone)
-        val prevRange = cycle.range(month.minusMonths(1), zone)
+        val previous = ReportPeriod.of(PeriodKind.MONTH, cycle.start(month), cycle).previous(today)
+        val prevRange = previous.range(zone)
         val currentTxs = all.filter { at(it) in currentRange }
         val prevExpense = all.filter { at(it) in prevRange }.sumOf(BudgetCalculator::spentOf)
         val visibleCount = currentTxs.count { it.type != TxType.TRANSFER || it.direction == Direction.OUT }
@@ -91,6 +96,7 @@ object ReportBuilder {
             reviewCount = currentTxs.count { it.needsReview },
             setAside = Savings.setAside(currentTxs),
             surplus = Splits.surplus(currentRange, all),
+            comparable = PeriodReport.hasDataFrom(previous, all, zone),
         )
     }
 }

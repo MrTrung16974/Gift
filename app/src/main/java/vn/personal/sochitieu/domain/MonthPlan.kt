@@ -62,9 +62,19 @@ data class PlanLine(
     val entries: List<PlanEntry> = emptyList(),
     /** Từng khoản làm nên [due]. */
     val dues: List<PlanDue> = emptyList(),
+    /** Khoản định kỳ của nhóm này trong tháng, đã đóng hay chưa, không quá số dự kiến: luôn do lương trả. */
+    val regular: Long = 0,
+    /** Phần vượt được trả bằng thưởng, thu khác nên không trừ vào lương; xem [MonthPlan.build]. */
+    val fromExtra: Long = 0,
 ) {
     val isFixed get() = group.fixedAmount != null
     val remaining get() = planned - used - due
+
+    /** Vượt phần được chia mà thưởng, thu khác không bù hết. */
+    val isShort get() = remaining + fromExtra < 0
+
+    /** Phần vượt có thể lấy từ thưởng, thu khác. Chi tiêu hàng ngày thì không: vượt là vượt vào lương. */
+    val coverable get() = if (isFixed || buildsUp || group.isDebt) (used + due - maxOf(planned, regular)).coerceAtLeast(0) else 0
 
     /** Để dành, đầu tư, quỹ: dùng hết phần được chia là đạt kế hoạch, không phải sắp hết tiền. */
     val buildsUp get() = group.buildsUp
@@ -106,14 +116,18 @@ data class MonthPlan(
     val fixedCost get() = lines.filter { it.isFixed }.sumOf(::fixedCostOf) + otherBills
     val fixedPaid get() = lines.filter { it.isFixed }.sumOf { it.used } + otherBillsPaid
 
+    /** Phần của [fixedCost] vượt số dự định (đóng thêm tiền nhà…) được trả bằng thưởng, thu khác. */
+    val fixedFromExtra get() = lines.filter { it.isFixed }.sumOf { it.fromExtra }
+    val fixedFromSalary get() = fixedCost - fixedFromExtra
+
     /** Phần để chia theo tỷ lệ; âm khi thu chưa đủ chi phí cố định. */
-    val pool get() = income - fixedCost
+    val pool get() = income - fixedFromSalary
     val flexibleUsed get() = lines.filterNot { it.isFixed }.sumOf { it.used } + unassigned
     val flexibleSetAside get() = lines.filterNot { it.isFixed }.sumOf { it.setAside }
     val flexibleDue get() = lines.filterNot { it.isFixed }.sumOf { it.due }
 
-    /** Để dành nhiều hơn kế hoạch thì phần vượt được coi là lấy từ thưởng và thu khác, không trừ vào lương. */
-    val fromExtra get() = minOf(otherIncome, lines.filter { it.group.isSavings && !it.isFixed }.sumOf { (-it.remaining).coerceAtLeast(0) })
+    /** Để dành, đầu tư, quỹ, nợ nhiều hơn kế hoạch thì phần vượt được coi là lấy từ thưởng và thu khác, không trừ vào lương. */
+    val fromExtra get() = lines.filterNot { it.isFixed }.sumOf { it.fromExtra }
 
     /** Còn được dùng, sau khi đã giữ chỗ cho mọi khoản cố định và khoản sắp phải đóng. */
     val left get() = pool - flexibleUsed - flexibleDue + fromExtra + returned
@@ -170,6 +184,7 @@ data class MonthPlan(
             var unassigned = 0L
             val netSaving = mutableMapOf<Long?, Long>()
             var paidFromBefore = 0L
+            val paidOfBill = mutableMapOf<Long, Long>()
             val entries = mutableMapOf<Long, MutableList<PlanEntry>>()
             val billEntries = mutableListOf<PlanEntry>()
             val looseEntries = mutableListOf<PlanEntry>()
@@ -190,6 +205,7 @@ data class MonthPlan(
                     }
                     else -> placement.groupOf(tx)
                 }
+                if (bill != null) paidOfBill.merge(bill.id, amount, Long::plus)
                 entriesOf(group, if (bill != null) billEntries else looseEntries) += PlanEntry(tx, amount)
                 if (group != null) used.merge(group, amount, Long::plus)
                 else if (bill != null) billsPaid += amount
@@ -204,6 +220,7 @@ data class MonthPlan(
                     val covered = (MonthlyBills.savedBefore(bill, due, month.toIndex()) - earlier).coerceAtLeast(0)
                     val charge = (now - covered).coerceAtLeast(0)
                     paidFromBefore += now - charge
+                    paidOfBill.merge(bill.id, charge, Long::plus)
                     val group = groupOf(bill)
                     if (group != null) used.merge(group, charge, Long::plus) else billsPaid += charge
                     var free = covered // Phần đã để dành từ các tháng trước trừ vào lần đóng sớm nhất.
@@ -235,6 +252,8 @@ data class MonthPlan(
                 .filter { it.amount > 0 }.groupBy { groupOf(it.bill) }
             fun newestFirst(list: List<PlanEntry>?) = list.orEmpty().sortedByDescending { it.tx.occurredAt }
             fun dueIn(group: Long?) = (due[group] ?: 0) + (setAside[group] ?: 0)
+            // Đóng hai lần cho cùng một tháng thì lần sau không còn là khoản hàng tháng nữa.
+            val regularPaid = bills.groupBy(::groupOf).mapValues { (_, list) -> list.sumOf { minOf(paidOfBill[it.id] ?: 0, it.expectedAmount) } }
 
             val planIncome = PlanIncome(all)
             val (salary, extra) = txs.partition(planIncome::counts)
@@ -244,7 +263,12 @@ data class MonthPlan(
                 otherIncome = extra.sumOf(ReportBuilder::incomeOf),
                 waiting = txs.filterNot { it.needsReview }.sumOf(Splits::remaining),
                 lines = groups.sortedWith(compareBy({ it.position }, { it.id }))
-                    .map { PlanLine(it, it.fixedAmount ?: 0, used[it.id] ?: 0, dueIn(it.id), setAside[it.id] ?: 0, newestFirst(entries[it.id]), dues[it.id].orEmpty()) },
+                    .map {
+                        PlanLine(
+                            it, it.fixedAmount ?: 0, used[it.id] ?: 0, dueIn(it.id), setAside[it.id] ?: 0, newestFirst(entries[it.id]), dues[it.id].orEmpty(),
+                            regular = dueIn(it.id) + (regularPaid[it.id] ?: 0),
+                        )
+                    },
                 otherBillsPaid = billsPaid,
                 otherBillsDue = dueIn(null),
                 otherSetAside = setAside[null] ?: 0,
@@ -256,8 +280,13 @@ data class MonthPlan(
                 paidFromBefore = paidFromBefore,
                 returned = Splits.carried(range, all, at),
             )
-            val shares = share(draft.pool, draft.lines.map { if (it.isFixed) 0 else it.group.percent })
-            return draft.copy(lines = draft.lines.mapIndexed { i, line -> if (line.isFixed) line else line.copy(planned = shares[i]) })
+            // Lương chỉ gánh phần đã định và khoản định kỳ. Chuyển thêm ngoài phần đó (đóng thêm tiền nhà, để dành, đầu tư, quỹ, nợ)
+            // thì lấy từ thưởng, thu khác trước, hết mới trừ vào lương. Khoản cố định đi trước vì nó quyết định phần đem chia.
+            var extraLeft = draft.otherIncome
+            fun cover(line: PlanLine) = minOf(line.coverable, extraLeft).let { extraLeft -= it; line.copy(fromExtra = it) }
+            val fixedDone = draft.copy(lines = draft.lines.map { if (it.isFixed) cover(it) else it })
+            val shares = share(fixedDone.pool, fixedDone.lines.map { if (it.isFixed) 0 else it.group.percent })
+            return fixedDone.copy(lines = fixedDone.lines.mapIndexed { i, line -> if (line.isFixed) line else cover(line.copy(planned = shares[i])) })
         }
 
         /** Bảng phân chia người dùng đưa ra; Nhà là số tiền cố định, còn lại theo tỷ lệ. */

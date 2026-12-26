@@ -177,7 +177,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
     }
 
     val viewedMonth = monthOf(selectedMonth)
-    val monthlyOverview = remember(txs, bills, viewedMonth, cycle) { ReportBuilder.monthlyOverview(viewedMonth, txs, zone, cycle, bills) }
+    val monthlyOverview = remember(txs, bills, viewedMonth, cycle, today) { ReportBuilder.monthlyOverview(viewedMonth, txs, zone, cycle, bills, today) }
     // Cùng một số với trang Báo cáo; chỉ tháng này mới còn tiền để tiêu.
     val plan = remember(txs, groups, categories, bills, today, selectedMonth, allMonths, cycle) {
         if (allMonths || selectedMonth != currentMonthIndex || groups.isEmpty()) null
@@ -336,11 +336,12 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
                             )
                             if (!allMonths) {
                                 val delta = monthlyOverview.expenseDeltaPercent
+                                val before = if (viewedMonth == cycle.monthOf(today) && today < cycle.end(viewedMonth)) "cùng kỳ tháng trước" else "tháng trước"
                                 val subtitle = when {
                                     delta == null -> "${monthlyOverview.txCount} giao dịch trong tháng"
-                                    delta > 0 -> "Tăng $delta% so với tháng trước · ${monthlyOverview.txCount} giao dịch"
-                                    delta < 0 -> "Giảm ${-delta}% so với tháng trước · ${monthlyOverview.txCount} giao dịch"
-                                    else -> "Bằng tháng trước · ${monthlyOverview.txCount} giao dịch"
+                                    delta > 0 -> "Tăng $delta% so với $before · ${monthlyOverview.txCount} giao dịch"
+                                    delta < 0 -> "Giảm ${-delta}% so với $before · ${monthlyOverview.txCount} giao dịch"
+                                    else -> "Bằng $before · ${monthlyOverview.txCount} giao dịch"
                                 }
                                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.82f))
                             }

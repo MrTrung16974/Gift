@@ -6,16 +6,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import vn.personal.sochitieu.data.BudgetEntity
 import vn.personal.sochitieu.data.CategoryEntity
+import vn.personal.sochitieu.data.MonthlyBillEntity
 import vn.personal.sochitieu.data.PlanGroupEntity
 import vn.personal.sochitieu.data.TransactionEntity
 import vn.personal.sochitieu.domain.BudgetCalculator
 import vn.personal.sochitieu.domain.BudgetPeriod
+import vn.personal.sochitieu.domain.CategorySource
 import vn.personal.sochitieu.domain.DailyShare
 import vn.personal.sochitieu.domain.DailyShares
 import vn.personal.sochitieu.domain.Direction
 import vn.personal.sochitieu.domain.FixedCosts
 import vn.personal.sochitieu.domain.MonthCycle
+import vn.personal.sochitieu.domain.MonthPlan
+import vn.personal.sochitieu.domain.TxType
+import vn.personal.sochitieu.domain.toIndex
 import java.time.LocalDate
+import java.time.YearMonth
 
 class DailySharesTest {
     private val today = LocalDate.of(2026, 12, 22) // Còn 10 ngày, kể cả hôm nay.
@@ -96,5 +102,62 @@ class DailySharesTest {
         val waiting = BudgetCalculator.snapshots(listOf(daily), listOf(before, spentToday(2, 50_000)), today, ZONE, MonthCycle(), FixedCosts(groups, categories, emptyList()), shares).single()
         assertTrue(waiting.isWaiting)
         assertEquals(BudgetCalculator.NONE, waiting.level)
+    }
+
+    /** Số thật: lương 31,6 triệu, thưởng tháng 13 vào tối 25/12 rồi chuyển đi 23 triệu (nhà 7, tiết kiệm 15, đầu tư 1). */
+    @Test fun spendingABonusLeavesTheSalaryPlanAlone() {
+        val payday = MonthCycle(26, mapOf(YearMonth.of(2027, 1).toIndex() to LocalDate.of(2026, 12, 24)))
+        val january = YearMonth.of(2027, 1)
+        val on = LocalDate.of(2026, 12, 26)
+        val plan = MonthPlan.DEFAULTS.mapIndexed { i, g -> g.copy(id = i + 1L) }
+        fun id(name: String) = plan.single { it.name == name }.id
+        val cats = listOf("Thực phẩm", "Đi lại", "Tiêu dùng", "Quỹ ngắn hạn", "Đầu tư").mapIndexed { i, n -> CategoryEntity(i + 1L, n, planGroupId = id(n)) }
+        fun bill(id: Long, amount: Long, group: Long?) = MonthlyBillEntity(id, "b$id", amount, dueDay = 1, startMonth = january.toIndex(), planGroupId = group)
+        val bills = listOf(bill(1, 10_000_000, id("Nhà")), bill(2, 1_277_700, null), bill(3, 130_000, id("Giải trí cố định")))
+        var next = 1L
+        fun out(amount: Long, category: Long?, type: TxType = TxType.EXPENSE, time: String = "2026-12-24T20:00:00") = tx(next++, amount = amount, categoryId = category, type = type, time = at(time))
+        fun rent(amount: Long, time: String) = out(amount, null, time = time).copy(billId = 1, billMonth = january.toIndex())
+        val salaryOnly = listOf(
+            tx(next++, direction = Direction.IN, amount = 31_646_880, time = at("2026-12-24T09:00:00"), content = "Luong thang 12"),
+            rent(10_000_000, "2026-12-24T20:27:00"), out(1_323_000, 1), out(43_000, 2), out(510_000, 3),
+            out(3_164_688, 4, TxType.SAVING).copy(categorySource = CategorySource.MANUAL), out(3_383_051, 5), out(6_547_739, null, TxType.SAVING),
+        )
+        val night = "2026-12-25T21:53:00"
+        val bonus = tx(next++, direction = Direction.IN, amount = 23_776_718, time = at(night), content = "MC chi thuong thang 13")
+        val fromBonus = listOf(rent(7_000_000, night), out(15_000_000, null, TxType.SAVING, night), out(1_000_000, 5, time = night))
+        fun month(txs: List<TransactionEntity>) = MonthPlan.build(january, txs, plan, cats, bills, on, ZONE, payday)
+        fun today(txs: List<TransactionEntity>) = DailyShares(plan, cats, bills, ZONE, payday).of(daily, listOf(daily), txs, on)!!
+
+        val all = month(salaryOnly + bonus + fromBonus)
+        assertEquals("lương trừ nhà 10 triệu và định kỳ khác", 20_369_180L, all.pool)
+        assertEquals("phần đem chia không đổi khi có thưởng", month(salaryOnly).lines.map { it.planned }, all.lines.map { it.planned })
+        // Bốn khoản chi tiêu được chia 7.207.180 đ, đã tiêu 1.876.000 đ, giữ 130.000 đ.
+        assertEquals(5_201_180L, all.left)
+        assertEquals(DailyShare(167_000, 5_201_180, 31, fromPlan = true), today(salaryOnly + bonus + fromBonus))
+        assertEquals("nhà, rồi tiết kiệm, quỹ, đầu tư vượt phần được chia", 7_000_000L to 15_933_478L, all.fixedFromExtra to all.fromExtra)
+        assertEquals(all.left, all.income - all.fixedFromSalary - (all.flexibleUsed - all.fromExtra) - all.flexibleDue)
+
+        // Không có thưởng thì chuyển thêm vẫn phải trừ vào lương.
+        assertEquals(all.left - 7_000_000 - 15_933_478, month(salaryOnly + fromBonus).left)
+    }
+
+    @Test fun aBonusDoesNotPayForRegularBillsOrEverydaySpending() {
+        val debt = PlanGroupEntity(4, "Trả nợ")
+        val withDebt = groups + debt
+        val cats = categories + CategoryEntity(4, "Trả nợ", planGroupId = 4)
+        val m = YearMonth.of(2026, 12)
+        fun bill(id: Long, amount: Long, group: Long) = MonthlyBillEntity(id, "b$id", amount, dueDay = 25, startMonth = m.toIndex(), planGroupId = group)
+        // Nhà cố định 10 triệu nhưng tiền nhà và điện hàng tháng đã là 11 triệu; trả góp 2 triệu mỗi tháng.
+        val bills = listOf(bill(1, 10_000_000, 1), bill(2, 1_000_000, 1), bill(3, 2_000_000, 4))
+        val bonus = tx(50, direction = Direction.IN, amount = 8_000_000, content = "Thuong quy 4")
+        fun left(vararg txs: TransactionEntity) = MonthPlan.build(m, listOf(salary) + txs, withDebt, cats, bills, today, ZONE).left
+        fun paid(id: Long, amount: Long) = tx(id + 60, amount = amount).copy(billId = id, billMonth = m.toIndex())
+        val before = left()
+        assertEquals("chỉ nhận thưởng", before, left(bonus))
+        assertEquals("đóng khoản hàng tháng", before, left(bonus, paid(1, 10_000_000), paid(2, 1_000_000), paid(3, 2_000_000)))
+        assertEquals("tiêu dùng vượt vẫn trừ vào lương", before - 9_000_000, left(bonus, tx(2, amount = 9_000_000, categoryId = 2)))
+        assertEquals("cho vay, trả nợ thêm lấy từ thưởng", before, left(bonus, tx(2, amount = 5_000_000, categoryId = 4)))
+        assertEquals("hết thưởng thì phần còn lại trừ vào lương", before - 1_000_000, left(bonus, tx(2, amount = 9_000_000, categoryId = 4)))
+        assertEquals("không có thưởng", before - 5_000_000, left(tx(2, amount = 5_000_000, categoryId = 4)))
     }
 }

@@ -274,7 +274,7 @@ class DomainTest {
         val txs = listOf(
             tx(1, direction = Direction.IN, amount = 10_000_000, time = at("2026-12-05T09:00:00")),
             tx(2, amount = 4_000_000, time = at("2026-12-10T12:00:00")),
-            tx(3, amount = 5_000_000, time = at("2026-11-15T12:00:00")),
+            tx(3, amount = 5_000_000, time = at("2026-11-02T12:00:00")),
             tx(4, amount = 100_000, time = at("2026-12-12T12:00:00"), review = true),
         )
         val m = ReportBuilder.monthlyOverview(YearMonth.of(2026, 12), txs, ZONE)
@@ -285,5 +285,17 @@ class DomainTest {
         assertEquals(-20, m.expenseDeltaPercent)
         assertEquals(3, m.txCount)
         assertEquals(1, m.reviewCount)
+    }
+
+    @Test fun monthlyDeltaComparesTheSameDaysAndNeedsLastMonthsData() {
+        val txs = listOf(
+            tx(1, amount = 1_000_000, time = at("2026-11-01T12:00:00")), tx(2, amount = 9_000_000, time = at("2026-11-20T12:00:00")),
+            tx(3, amount = 2_000_000, time = at("2026-12-02T12:00:00")),
+        )
+        fun delta(rows: List<vn.personal.sochitieu.data.TransactionEntity>, today: String) =
+            ReportBuilder.monthlyOverview(YearMonth.of(2026, 12), rows, ZONE, today = LocalDate.parse(today)).expenseDeltaPercent
+        assertEquals("mới ngày 3 thì so với 1 – 3/11", 100, delta(txs, "2026-12-03"))
+        assertEquals("hết tháng thì so trọn tháng", -80, delta(txs, "2026-12-31"))
+        assertEquals("sổ mới có từ 20/11", null, delta(txs.drop(1), "2026-12-31"))
     }
 }
