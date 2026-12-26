@@ -16,6 +16,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,6 +60,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import vn.personal.sochitieu.service.BankNotificationListener
 import vn.personal.sochitieu.service.Notifications
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OnboardingScreen(onDone: () -> Unit) {
     val settings = rememberContainer().settings
@@ -90,7 +93,10 @@ fun OnboardingScreen(onDone: () -> Unit) {
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.92f),
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         StatusPill("100% Offline", Color.White, background = Color.White.copy(alpha = 0.18f))
                         StatusPill("Mã hóa AES-256", Color.White, background = Color.White.copy(alpha = 0.18f))
                         StatusPill("Tự động ghi", Color.White, background = Color.White.copy(alpha = 0.18f))

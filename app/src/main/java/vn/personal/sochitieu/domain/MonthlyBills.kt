@@ -28,6 +28,8 @@ data class BillStatus(
     val setAside: Long = 0,
     /** Tổng đã để ra cho kỳ này, tính đến hết tháng đang xem. */
     val saved: Long = 0,
+    /** Các giao dịch đã gắn là lần đóng cho tháng này. */
+    val payments: List<TransactionEntity> = emptyList(),
 ) {
     val isOpen get() = state != BillState.PAID && state != BillState.REVIEW && state != BillState.SETTING_ASIDE
 }
@@ -157,7 +159,16 @@ object MonthlyBills {
             due <= today.plusDays(SOON_DAYS) -> BillState.DUE_SOON
             else -> BillState.UPCOMING
         }
-        return BillStatus(bill, month, due, state, payments.sumOf(BudgetCalculator::spentOf), setAside, saved)
+        return BillStatus(
+            bill = bill,
+            month = month,
+            due = due,
+            state = state,
+            paid = payments.sumOf(BudgetCalculator::spentOf),
+            setAside = setAside,
+            saved = saved,
+            payments = payments.sortedByDescending { it.occurredAt },
+        )
     }
 
     /** Các khoản của một tháng, theo ngày đến hạn; gồm cả khoản theo kỳ dài đang để dành. */

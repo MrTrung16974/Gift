@@ -80,7 +80,20 @@ fun ReceiptSection(txId: Long) {
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { if (it) save(Uri.fromFile(photo), photo) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SectionTitle("Ảnh hóa đơn", Modifier.padding(top = 12.dp, bottom = 0.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconSquircle(AppIcons.Receipt, MaterialTheme.colorScheme.primary, size = 36.dp, iconSize = 17.dp)
+            Column(Modifier.weight(1f)) {
+                Text("Ảnh hóa đơn", style = MaterialTheme.typography.titleSmall)
+                Hint(if (txReceipts.isEmpty()) "Lưu kèm biên lai hoặc hóa đơn mua hàng" else "${txReceipts.size} ảnh · chạm ảnh để phóng to")
+            }
+            if (txReceipts.isNotEmpty()) {
+                StatusPill(txReceipts.size.toString(), MaterialTheme.colorScheme.primary)
+            }
+        }
         txReceipts.forEach { r ->
             val image by produceState<ImageBitmap?>(null, r.fileName) {
                 value = withContext(Dispatchers.IO) {

@@ -15,10 +15,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -164,7 +167,13 @@ private fun AppPicker(bank: Bank, taken: Set<String>, onDismiss: () -> Unit, onP
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     leadingIcon = { Icon(AppIcons.Search, null, Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton({ query = "" }) { Icon(Icons.Default.Close, "Xóa tìm kiếm", Modifier.size(18.dp)) }
+                        }
+                    },
                     label = { Text("Tìm tên ứng dụng") },
+                    colors = appTextFieldColors(),
                 )
                 val shown = apps.orEmpty().filter { it.packageName !in taken && query.foldVietnamese() in it.label.foldVietnamese() }
                 if (apps == null) {

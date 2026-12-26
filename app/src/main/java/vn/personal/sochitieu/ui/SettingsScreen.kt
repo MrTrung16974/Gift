@@ -7,13 +7,15 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -82,6 +85,8 @@ import vn.personal.sochitieu.domain.BackupException
 import vn.personal.sochitieu.domain.Bank
 import vn.personal.sochitieu.domain.SampleMasker
 import vn.personal.sochitieu.domain.TransferMatcher
+import vn.personal.sochitieu.domain.foldVietnamese
+import vn.personal.sochitieu.service.BankNotificationListener
 import vn.personal.sochitieu.work.Work
 import java.time.LocalDate
 
@@ -109,9 +114,16 @@ fun SettingsScreen(modifier: Modifier) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (current != Page.ROOT) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton({ page = Page.ROOT }, Modifier.size(36.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Quay lại")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .clickable(onClickLabel = "Quay lại") { page = Page.ROOT },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Quay lại", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
                     }
                     Text(current.title, style = MaterialTheme.typography.headlineSmall)
                 }
@@ -140,7 +152,7 @@ fun SettingsScreen(modifier: Modifier) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun Root(open: (Page) -> Unit) {
     val context = LocalContext.current
@@ -153,6 +165,12 @@ private fun Root(open: (Page) -> Unit) {
     val displayName by settings.displayName.collectAsStateWithLifecycle()
     val hideAmounts by settings.hideAmounts.collectAsStateWithLifecycle()
     val reportTime by settings.reportTime.collectAsStateWithLifecycle()
+    val listenerConnected by BankNotificationListener.connected.collectAsStateWithLifecycle()
+    val sources by observe { it.observeSources() }
+    val ownAccounts by observe { it.observeOwnAccounts() }
+    val categories by observe { it.observeCategories() }
+    val balanceChecks by observe { it.observeBalanceChecks() }
+    val zaloBanks by settings.zaloBanks.collectAsStateWithLifecycle()
 
     val cycle by settings.monthCycle.collectAsStateWithLifecycle()
     var editingStart by remember { mutableStateOf(false) }
@@ -163,6 +181,33 @@ private fun Root(open: (Page) -> Unit) {
     var hasPin by remember { mutableStateOf(settings.hasPin) }
     var biometric by remember { mutableStateOf(settings.biometricEnabled) }
     var trust by remember { mutableStateOf(settings.trustGenericParser) }
+
+    val totalSources = sources.size + zaloBanks.size
+
+    // 0. Dải trạng thái nhanh (Kết nối thông báo, Nguồn ngân hàng, Khóa PIN)
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        StatusPill(
+            text = if (listenerConnected) "● Đang đọc thông báo" else "● Chưa bật đọc NH",
+            color = if (listenerConnected) palette.income else palette.warning,
+            background = if (listenerConnected) palette.incomeContainer else palette.warningContainer,
+            onClick = { open(Page.SOURCES) },
+        )
+        StatusPill(
+            text = "$totalSources nguồn NH",
+            color = MaterialTheme.colorScheme.primary,
+            onClick = { open(Page.SOURCES) },
+        )
+        StatusPill(
+            text = if (hasPin) "● Đã khóa PIN" else "Chưa đặt PIN",
+            color = if (hasPin) palette.income else MaterialTheme.colorScheme.onSurfaceVariant,
+            background = if (hasPin) palette.incomeContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+            onClick = { if (!hasPin) settingPin = true else changingPin = true },
+        )
+    }
 
     // 1. Thẻ Cá nhân hóa (Giao diện, Tông màu, Tên gọi, Quyền riêng tư)
     GlassCard {
@@ -205,12 +250,12 @@ private fun Root(open: (Page) -> Unit) {
                 }
             }
 
-            // Chọn 5 tông màu lung linh
+            // Chọn 5 tông màu lung linh, dàn đều cân đối toàn chiều ngang
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Tông màu chủ đạo", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     AccentTheme.entries.forEach { accent ->
                         val (start, end) = accent.previewColors()
@@ -218,7 +263,10 @@ private fun Root(open: (Page) -> Unit) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.clickable { settings.setAccentTheme(accent) },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { settings.setAccentTheme(accent) }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
                         ) {
                             Box(
                                 Modifier
@@ -272,16 +320,23 @@ private fun Root(open: (Page) -> Unit) {
     // 2. Ngân hàng & Tự động hóa
     SectionTitle("Ngân hàng & Tự động hóa", Modifier.padding(top = 6.dp, bottom = 0.dp))
     GlassCard {
+        val trackedBanks = balanceChecks.map { it.bank }.distinct().size
         val navItems = listOf(
-            Triple(Page.SOURCES, "Quyền hệ thống và app ngân hàng được đọc", AppIcons.Bank),
-            Triple(Page.ACCOUNTS, "Nhận diện chuyển khoản giữa các tài khoản của bạn", AppIcons.SwapHorizontal),
-            Triple(Page.BALANCE, "Tìm khoản bị sót khi ngân hàng không gửi thông báo", AppIcons.Wallet),
-            Triple(Page.RULES, "Quản lý danh mục và từ khóa tự gắn nhãn", AppIcons.Tag),
-            Triple(Page.SAMPLES, "Xem thông báo đã lưu và tạo bản đã che", AppIcons.DocumentText),
+            Triple(Page.SOURCES, "Quyền hệ thống và app ngân hàng được đọc" to (if (totalSources > 0) "$totalSources" else null), AppIcons.Bank),
+            Triple(Page.ACCOUNTS, "Nhận diện chuyển khoản giữa các tài khoản của bạn" to (if (ownAccounts.isNotEmpty()) "${ownAccounts.size}" else null), AppIcons.SwapHorizontal),
+            Triple(Page.BALANCE, "Tìm khoản bị sót khi ngân hàng không gửi thông báo" to (if (trackedBanks > 0) "$trackedBanks NH" else null), AppIcons.Scale),
+            Triple(Page.RULES, "Quản lý danh mục và từ khóa tự gắn nhãn" to "${categories.size} mục", AppIcons.Tag),
+            Triple(Page.SAMPLES, "Xem thông báo đã lưu và tạo bản đã che" to null, AppIcons.DocumentText),
         )
-        navItems.forEachIndexed { idx, (p, detail, icon) ->
+        navItems.forEachIndexed { idx, (p, info, icon) ->
+            val (detail, badge) = info
             SettingRow(p.title, detail, icon = icon, onClick = { open(p) }) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (badge != null) {
+                        StatusPill(badge, MaterialTheme.colorScheme.onSurfaceVariant, background = MaterialTheme.colorScheme.surfaceContainerHigh)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             if (idx < navItems.lastIndex) HorizontalDivider(color = palette.subtleDivider)
         }
@@ -541,6 +596,7 @@ private fun OwnAccounts() {
     val accounts by observe { it.observeOwnAccounts() }
     // Số tài khoản đang chờ chọn ngân hàng.
     var choosing by remember { mutableStateOf<OwnAccountEntity?>(null) }
+    var deleting by remember { mutableStateOf<OwnAccountEntity?>(null) }
 
     fun save(account: OwnAccountEntity) = scope.launch {
         val found = c.ledger.saveOwnAccount(account)
@@ -569,6 +625,15 @@ private fun OwnAccounts() {
         )
     } else {
         GlassCard {
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Danh sách đã lưu", style = MaterialTheme.typography.titleSmall)
+                StatusPill("${accounts.size} mục", MaterialTheme.colorScheme.primary)
+            }
+            HorizontalDivider(color = palette.subtleDivider)
             accounts.forEachIndexed { idx, a ->
                 val isNumber = TransferMatcher.accountDigits(a.value) != null
                 SettingRow(
@@ -586,7 +651,7 @@ private fun OwnAccounts() {
                         if (isNumber && a.bank == null) {
                             StatusPill("Chọn NH", palette.warning, background = palette.warningContainer)
                         }
-                        IconButton({ scope.launch { c.dao.delete(a) } }) {
+                        IconButton({ deleting = a }) {
                             Icon(AppIcons.Trash, "Xóa", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                         }
                     }
@@ -594,6 +659,18 @@ private fun OwnAccounts() {
                 if (idx < accounts.lastIndex) HorizontalDivider(color = palette.subtleDivider)
             }
         }
+    }
+
+    deleting?.let { a ->
+        ConfirmDeleteDialog(
+            title = "Xóa tài khoản ${a.value}?",
+            message = "Các giao dịch chuyển nội bộ mới sau này sẽ không còn tự nhận diện theo tài khoản này.",
+            onDismiss = { deleting = null },
+            onConfirm = {
+                deleting = null
+                scope.launch { c.dao.delete(a) }
+            },
+        )
     }
 
     choosing?.let { a ->
@@ -639,6 +716,7 @@ private fun OwnAccounts() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Rules() {
     val c = rememberContainer()
@@ -652,6 +730,7 @@ private fun Rules() {
     var deletingCat by remember { mutableStateOf<CategoryEntity?>(null) }
 
     val category = categories.find { it.id == selected } ?: categories.firstOrNull()
+    val ruleCountByCat = remember(rules) { rules.groupingBy { it.categoryId }.eachCount() }
 
     GlassCard {
         Hint("Nội dung giao dịch chứa từ khóa nào sẽ tự động được gắn danh mục đó (không phân biệt dấu và hoa thường). Những lần bạn tự chọn mục được ưu tiên hơn: cùng người nhận hoặc nội dung, chọn giống nhau từ 2 lần là app tự xếp.")
@@ -671,10 +750,35 @@ private fun Rules() {
     }
 
     if (category != null) {
-        Choices(categories, category, { it.name }) { selected = it.id }
+        // Chọn danh mục dạng lưới FlowRow thấy ngay tất cả danh mục và số từ khóa
+        GlassCard {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Danh mục hiện có", style = MaterialTheme.typography.titleSmall)
+                StatusPill("${categories.size} mục", MaterialTheme.colorScheme.primary)
+            }
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                categories.forEach { cat ->
+                    val cnt = ruleCountByCat[cat.id] ?: 0
+                    StyledFilterChip(
+                        selected = cat.id == category.id,
+                        label = if (cnt > 0) "${cat.name} ($cnt)" else cat.name,
+                        onClick = { selected = cat.id },
+                    )
+                }
+            }
+        }
 
         GlassCard {
             val visual = categoryVisual(category.name, palette, category.isBill)
+            val catRules = remember(rules, category.id) { rules.filter { it.categoryId == category.id } }
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -683,7 +787,7 @@ private fun Rules() {
                 IconSquircle(visual.icon, visual.color, size = 40.dp, iconSize = 18.dp)
                 Column(Modifier.weight(1f)) {
                     Text(category.name, style = MaterialTheme.typography.titleMedium)
-                    Hint(if (category.isBill) "Hiện trong mục Hóa đơn của báo cáo" else "Danh mục chi tiêu thường")
+                    Hint(if (category.isBill) "Hiện trong mục Hóa đơn · ${catRules.size} từ khóa" else "Danh mục chi tiêu · ${catRules.size} từ khóa")
                 }
                 IconButton({ editingCat = category }) { Icon(AppIcons.EditPen, "Sửa danh mục", Modifier.size(18.dp)) }
                 if (categories.size > 1) {
@@ -694,20 +798,57 @@ private fun Rules() {
             }
 
             Spacer(Modifier.height(12.dp))
-            AddField("Từ khóa cho ${category.name}") { v ->
-                scope.launch { c.dao.insert(CategoryRuleEntity(keyword = v, categoryId = category.id)) }
+            AddField("Thêm từ khóa cho ${category.name}") { v ->
+                val folded = v.foldVietnamese()
+                if (catRules.any { it.keyword.foldVietnamese() == folded }) {
+                    context.toast("Từ khóa \"$v\" đã có trong ${category.name}.")
+                } else {
+                    scope.launch { c.dao.insert(CategoryRuleEntity(keyword = v, categoryId = category.id)) }
+                }
             }
 
-            val catRules = rules.filter { it.categoryId == category.id }
             if (catRules.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                catRules.forEachIndexed { idx, r ->
-                    SettingRow(r.keyword) {
-                        IconButton({ scope.launch { c.dao.delete(r) } }) {
-                            Icon(AppIcons.Trash, "Xóa từ khóa", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.height(12.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    catRules.forEach { r ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = visual.color.copy(alpha = if (palette.isDark) 0.18f else 0.1f),
+                            border = BorderStroke(1.dp, visual.color.copy(alpha = 0.25f)),
+                        ) {
+                            Row(
+                                Modifier.padding(start = 11.dp, top = 6.dp, bottom = 6.dp, end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    r.keyword,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Box(
+                                    Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                                        .clickable(onClickLabel = "Xóa từ khóa ${r.keyword}") {
+                                            scope.launch { c.dao.delete(r) }
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Xóa từ khóa",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                }
+                            }
                         }
                     }
-                    if (idx < catRules.lastIndex) HorizontalDivider(color = palette.subtleDivider)
                 }
             } else {
                 Hint("Chưa có từ khóa nào cho danh mục này.", Modifier.padding(top = 10.dp))
@@ -718,7 +859,16 @@ private fun Rules() {
     GlassCard {
         Text("Tạo danh mục mới", style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(8.dp))
-        AddField("Tên danh mục mới") { v -> scope.launch { selected = c.dao.insert(CategoryEntity(name = v)) } }
+        AddField("Tên danh mục mới") { v ->
+            val folded = v.foldVietnamese()
+            val dup = categories.find { it.name.foldVietnamese() == folded }
+            if (dup != null) {
+                selected = dup.id
+                context.toast("Danh mục \"${dup.name}\" đã tồn tại.")
+            } else {
+                scope.launch { selected = c.dao.insert(CategoryEntity(name = v)) }
+            }
+        }
     }
 
     editingCat?.let { cat ->
@@ -780,6 +930,9 @@ private fun Samples() {
     val palette = LocalPalette.current
     val raws by observe { it.observeRaw() }
     var draft by rememberSaveable { mutableStateOf<String?>(null) }
+    var onlyUnparsed by rememberSaveable { mutableStateOf(false) }
+    val unparsedCount = remember(raws) { raws.count { !it.parsed } }
+    val shownRaws = remember(raws, onlyUnparsed) { if (onlyUnparsed) raws.filter { !it.parsed } else raws }
 
     GlassCard {
         Hint("Thông báo từ app ngân hàng đã chọn được giữ tạm 14 ngày để hỗ trợ viết bộ đọc chính xác hơn cho từng ngân hàng.")
@@ -840,7 +993,14 @@ private fun Samples() {
         shape = RoundedCornerShape(14.dp),
     ) { Text("Tạo bản đã che để chia sẻ") }
 
-    raws.take(100).forEach { r ->
+    if (unparsedCount > 0) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StyledFilterChip(selected = !onlyUnparsed, label = "Tất cả (${raws.size})", onClick = { onlyUnparsed = false })
+            StyledFilterChip(selected = onlyUnparsed, label = "Chưa đọc ($unparsedCount)", onClick = { onlyUnparsed = true })
+        }
+    }
+
+    shownRaws.take(100).forEach { r ->
         GlassCard {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Hint("${r.bank.label} · ${dateTimeText(r.postedAt)}")
@@ -855,10 +1015,15 @@ private fun Samples() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BackupPage() {
     val c = rememberContainer()
     val context = LocalContext.current
+    val txs by observeAllTransactions()
+    val budgets by observe { it.observeBudgets() }
+    val bills by observe { it.observeBills() }
+    val receipts by observe { it.observeReceipts() }
     var password by remember { mutableStateOf<String?>(null) }
     var askExport by remember { mutableStateOf(false) }
     var restoreFrom by remember { mutableStateOf<Uri?>(null) }
@@ -904,6 +1069,17 @@ private fun BackupPage() {
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White.copy(alpha = 0.88f),
             )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                StatusPill("${txs.size} giao dịch", Color.White, background = Color.White.copy(alpha = 0.16f))
+                StatusPill("${budgets.size} hạn mức", Color.White, background = Color.White.copy(alpha = 0.16f))
+                StatusPill("${bills.size} định kỳ", Color.White, background = Color.White.copy(alpha = 0.16f))
+                if (receipts.isNotEmpty()) {
+                    StatusPill("${receipts.size} hóa đơn", Color.White, background = Color.White.copy(alpha = 0.16f))
+                }
+            }
         }
     }
 

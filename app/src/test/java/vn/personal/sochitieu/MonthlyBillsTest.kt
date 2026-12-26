@@ -102,6 +102,14 @@ class MonthlyBillsTest {
         MonthlyBills.split(listOf(pay(1, dec), pay(2, dec, review = true), tx(3, amount = 70_000), pay(4, dec, type = TxType.TRANSFER).copy(feeAmount = 3_300))),
     )
 
+    @Test fun statusExposesMatchedPaymentsNewestFirst() {
+        val first = pay(1, dec).copy(occurredAt = at("2026-12-03T09:00:00"))
+        val second = pay(2, dec).copy(occurredAt = at("2026-12-05T14:00:00"))
+        val status = MonthlyBills.status(rent, dec, listOf(first, second), day("2026-12-10"), ZONE)
+        assertEquals(BillState.PAID, status.state)
+        assertEquals(listOf(2L, 1L), status.payments.map { it.id })
+    }
+
     @Test fun backupFromVersionOneStillReads() {
         val old = """{"version":1,"transactions":[{"id":1,"bank":"MB","direction":"OUT","type":"EXPENSE","amount":5,"occurredAt":1,"postedAt":1,"content":"x"}],
             "rejectedPairs":[],"ownAccounts":[],"categories":[],"rules":[],"budgets":[],"receipts":[],"sources":[]}"""

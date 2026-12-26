@@ -70,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
@@ -118,6 +119,8 @@ import java.io.OutputStream
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
+import kotlin.math.atan2
+import kotlin.math.hypot
 
 private const val PAGE = 20
 
@@ -517,13 +520,33 @@ fun ReportScreen(modifier: Modifier) {
 
         // Chi vào mục nào
         GlassCard {
-            Text("Chi vào mục nào", style = MaterialTheme.typography.titleMedium)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconSquircle(AppIcons.PieChart, palette.expense, size = 38.dp, iconSize = 18.dp)
+                Column(Modifier.weight(1f)) {
+                    Text("Chi vào mục nào", style = MaterialTheme.typography.titleMedium)
+                    if (report.items.isNotEmpty()) {
+                        Hint(
+                            listOfNotNull(
+                                changeFromBefore(report, hidden).takeIf { plan != null },
+                                if (report.planItems.isEmpty()) "Chạm lát biểu đồ hoặc từng mục để xem chi tiết"
+                                else "Cùng các nhóm với Chia lương · chạm để mở chi tiết",
+                            ).joinToString(". "),
+                        )
+                    }
+                }
+                if (report.items.isNotEmpty()) {
+                    StatusPill("${report.shownItems.size} mục", palette.expense)
+                }
+            }
             if (report.items.isEmpty()) {
-                Hint("Chưa có khoản chi nào trong kỳ này.", Modifier.padding(vertical = 16.dp))
+                Hint("Chưa có khoản chi nào trong kỳ này.", Modifier.padding(top = 12.dp, bottom = 6.dp))
             } else {
-                Hint(listOfNotNull(changeFromBefore(report, hidden).takeIf { plan != null }, if (report.planItems.isEmpty()) "Chạm vào một mục để xem từng khoản." else "Cùng các nhóm với Chia lương; chạm để xem danh mục và từng khoản bên trong.").joinToString(". "))
                 if (report.otherMonthBills > 0) {
-                    Hint("Gồm ${displayVnd(report.otherMonthBills, hidden)} khoản định kỳ của tháng khác, vì ở đây tính theo ngày trả thật.", Modifier.padding(top = 4.dp))
+                    Hint("Gồm ${displayVnd(report.otherMonthBills, hidden)} khoản định kỳ của tháng khác, vì ở đây tính theo ngày trả thật.", Modifier.padding(top = 6.dp))
                 }
                 Spacer(Modifier.height(14.dp))
                 SpendSection(report, categories, hidden, onOpen = { openTxId = it }) { tx, categoryId -> c.scope.launch { c.ledger.fillCategory(tx, categoryId) } }
@@ -601,7 +624,15 @@ fun ReportScreen(modifier: Modifier) {
                 report.savings.take(PAGE).forEach { tx ->
                     val isDeposit = tx.direction == Direction.OUT
                     HorizontalDivider(color = palette.subtleDivider)
-                    Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClickLabel = "Xem giao dịch") { openTxId = tx.id }
+                            .padding(vertical = 9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         IconSquircle(
                             icon = if (isDeposit) AppIcons.Savings else AppIcons.ArrowDownLeft,
                             tint = if (isDeposit) savingColor else palette.transfer,
@@ -612,12 +643,20 @@ fun ReportScreen(modifier: Modifier) {
                             Text(tx.typeLabel(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             Text("${dateTimeText(tx.occurredAt)} · ${tx.bank.label}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        AmountText(
-                            tx.amount,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = if (isDeposit) savingColor else palette.transfer,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            AmountText(
+                                tx.amount,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (isDeposit) savingColor else palette.transfer,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 }
                 if (report.savings.size > PAGE) Hint("Và ${report.savings.size - PAGE} khoản khác, có đủ trong file Excel.")
@@ -626,7 +665,21 @@ fun ReportScreen(modifier: Modifier) {
 
         // Thu chi theo thời gian
         GlassCard {
-            Text(if (kind == PeriodKind.DAY) (if (isCurrent) "7 ngày gần nhất" else "7 ngày đến ${MonthCycle.dayMonth(period.to)}") else "Diễn biến trong kỳ", style = MaterialTheme.typography.titleMedium)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconSquircle(AppIcons.ChartBar, MaterialTheme.colorScheme.primary, size = 38.dp, iconSize = 18.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (kind == PeriodKind.DAY) (if (isCurrent) "7 ngày gần nhất" else "7 ngày đến ${MonthCycle.dayMonth(period.to)}")
+                        else "Diễn biến trong kỳ",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Hint("Chạm vào từng cột để xem chi tiết thu chi")
+                }
+            }
             Spacer(Modifier.height(6.dp))
             FlowChart(report.buckets, hidden, initial = report.buckets.lastIndex.takeIf { kind == PeriodKind.DAY })
         }
@@ -643,7 +696,17 @@ fun ReportScreen(modifier: Modifier) {
             )
             GlassCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Cố định và chi linh hoạt", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconSquircle(AppIcons.Scale, MaterialTheme.colorScheme.primary, size = 38.dp, iconSize = 18.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text("Cố định và chi linh hoạt", style = MaterialTheme.typography.titleMedium)
+                            Hint("Tỷ trọng khoản phải đóng so với chi tiêu thường ngày")
+                        }
+                    }
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -694,22 +757,58 @@ fun ReportScreen(modifier: Modifier) {
         // Chuyển khoản nội bộ
         val shownTransfers = remember(report) { report.transfers.takeLast(PAGE).reversed() }
         GlassCard {
-            Text("Chuyển khoản nội bộ", style = MaterialTheme.typography.titleMedium)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconSquircle(AppIcons.SwapHorizontal, palette.transfer, size = 38.dp, iconSize = 18.dp)
+                Column(Modifier.weight(1f)) {
+                    Text("Chuyển khoản nội bộ", style = MaterialTheme.typography.titleMedium)
+                    Hint(if (report.transfers.isEmpty()) "Chuyển giữa các tài khoản của bạn không tính vào thu chi" else "Chạm vào từng lần chuyển để xem chi tiết")
+                }
+                if (report.transfers.isNotEmpty()) {
+                    StatusPill("${report.transfers.size} lần", palette.transfer)
+                }
+            }
             Spacer(Modifier.height(8.dp))
             if (report.transfers.isEmpty()) {
-                Hint("Không có. Chuyển nội bộ không tính vào thu chi.")
+                Hint("Không có giao dịch chuyển nội bộ trong kỳ này.")
             } else {
                 if (report.transfers.size > shownTransfers.size) {
                     Hint("${report.transfers.size} lần, tổng ${displayVnd(report.transfers.sumOf { it.amount }, hidden)}. Gần nhất:", Modifier.padding(bottom = 4.dp))
                 }
                 shownTransfers.forEachIndexed { i, p ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val targetTx = p.out ?: p.into
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = targetTx != null, onClickLabel = "Xem giao dịch") { targetTx?.let { openTxId = it.id } }
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         IconSquircle(AppIcons.SwapHorizontal, palette.transfer, size = 34.dp, iconSize = 16.dp)
                         Column(Modifier.weight(1f)) {
                             Text("${p.out?.bank?.label ?: "?"} → ${p.into?.bank?.label ?: "?"}", fontWeight = FontWeight.Medium)
-                            if (p.fee > 0) Hint("Phí ${displayVnd(p.fee, hidden)}, đã tính vào chi")
+                            val sub = listOfNotNull(
+                                targetTx?.let { dateTimeText(it.occurredAt) },
+                                if (p.fee > 0) "Phí ${displayVnd(p.fee, hidden)}" else null,
+                            ).joinToString(" · ")
+                            if (sub.isNotEmpty()) Hint(sub)
                         }
-                        AmountText(p.amount, style = MaterialTheme.typography.titleSmall, color = palette.transfer, fontWeight = FontWeight.SemiBold)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            AmountText(p.amount, style = MaterialTheme.typography.titleSmall, color = palette.transfer, fontWeight = FontWeight.SemiBold)
+                            if (targetTx != null) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
                     }
                     if (i < shownTransfers.lastIndex) HorizontalDivider(color = palette.subtleDivider)
                 }
@@ -931,9 +1030,36 @@ private fun SpendSection(report: PeriodReport, categories: List<CategoryEntity>,
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // Biểu đồ Donut ở giữa
+        // Biểu đồ Donut ở giữa (chạm trực tiếp vào lát biểu đồ để chọn mục, chạm tâm để bỏ chọn)
         Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.size(186.dp)) {
+            Canvas(
+                Modifier
+                    .size(186.dp)
+                    .pointerInput(items, total) {
+                        detectTapGestures { offset ->
+                            val cx = size.width / 2f
+                            val cy = size.height / 2f
+                            val dx = offset.x - cx
+                            val dy = offset.y - cy
+                            val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                            val innerRadius = minOf(size.width, size.height) * 0.28f
+                            if (dist < innerRadius) {
+                                openKey = null
+                                return@detectTapGestures
+                            }
+                            var angle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat() + 90f
+                            if (angle < 0f) angle += 360f
+                            var acc = 0f
+                            val hit = items.firstOrNull { slice ->
+                                val sweep = (slice.amount.toFloat() / total) * 360f
+                                val inside = angle in acc..(acc + sweep)
+                                acc += sweep
+                                inside
+                            }
+                            if (hit != null) openKey = if (openKey == hit.key) null else hit.key
+                        }
+                    },
+            ) {
                 val baseStroke = 24.dp.toPx()
                 val activeStroke = 30.dp.toPx()
                 var startAngle = -90f
@@ -965,13 +1091,13 @@ private fun SpendSection(report: PeriodReport, categories: List<CategoryEntity>,
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = if (hidden) "••••" else formatVndCompact(focused?.amount ?: total),
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 if (focused != null) {
                     val pct = (focused.amount * 100 / total).toInt()
-                    Text("$pct%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("$pct%", style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -1010,10 +1136,17 @@ private fun SpendSection(report: PeriodReport, categories: List<CategoryEntity>,
                                     AmountText(item.amount, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     Text(
                                         if (pct == 0L) "dưới 1%" else "$pct%",
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                                val chevronAngle by animateFloatAsState(if (open) 90f else 0f, tween(220), label = "cat_chev_$idx")
+                                Icon(
+                                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                    modifier = Modifier.size(18.dp).rotate(chevronAngle),
+                                )
                             }
                             Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)).background(palette.track)) {
                                 Box(Modifier.fillMaxWidth(barFraction).fillMaxHeight().clip(RoundedCornerShape(999.dp)).background(visual.color))
@@ -1163,19 +1296,53 @@ private fun FlowChart(days: List<Bucket>, hidden: Boolean, initial: Int?) {
     }
 
     if (table) {
+        val sumIncome = remember(days) { days.sumOf { it.income } }
+        val sumExpense = remember(days) { days.sumOf { it.expense } }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
                 Text("Thời gian", Modifier.weight(1.4f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Thu", Modifier.weight(2f), textAlign = TextAlign.End, style = MaterialTheme.typography.labelMedium, color = palette.income)
-                Text("Chi", Modifier.weight(2f), textAlign = TextAlign.End, style = MaterialTheme.typography.labelMedium, color = palette.expense)
+                Text("Thu", Modifier.weight(2f), textAlign = TextAlign.End, style = MaterialTheme.typography.labelMedium, color = palette.income, fontWeight = FontWeight.SemiBold)
+                Text("Chi", Modifier.weight(2f), textAlign = TextAlign.End, style = MaterialTheme.typography.labelMedium, color = palette.expense, fontWeight = FontWeight.SemiBold)
             }
             HorizontalDivider(color = palette.subtleDivider)
             days.forEach { d ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(d.title, Modifier.weight(1.4f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                    Text(displayVnd(d.income, hidden), Modifier.weight(2f), textAlign = TextAlign.End, style = MaterialTheme.typography.bodyMedium)
-                    Text(displayVnd(d.expense, hidden), Modifier.weight(2f), textAlign = TextAlign.End, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        displayVnd(d.income, hidden),
+                        Modifier.weight(2f),
+                        textAlign = TextAlign.End,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        color = if (d.income > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    )
+                    Text(
+                        displayVnd(d.expense, hidden),
+                        Modifier.weight(2f),
+                        textAlign = TextAlign.End,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        color = if (d.expense > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    )
                 }
+            }
+            HorizontalDivider(color = palette.subtleDivider)
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Tổng cộng", Modifier.weight(1.4f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    displayVnd(sumIncome, hidden),
+                    Modifier.weight(2f),
+                    textAlign = TextAlign.End,
+                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                    color = palette.income,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    displayVnd(sumExpense, hidden),
+                    Modifier.weight(2f),
+                    textAlign = TextAlign.End,
+                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                    color = palette.expense,
+                    fontWeight = FontWeight.Bold,
+                )
             }
         }
         return
@@ -1184,18 +1351,21 @@ private fun FlowChart(days: List<Bucket>, hidden: Boolean, initial: Int?) {
     val picked = days[selected]
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, palette.cardBorder),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(picked.title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Thu ${displayVnd(picked.income, hidden)}", style = MaterialTheme.typography.labelMedium, color = palette.income, fontWeight = FontWeight.SemiBold)
-                Text("Chi ${displayVnd(picked.expense, hidden)}", style = MaterialTheme.typography.labelMedium, color = palette.expense, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(picked.title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text("Thu vào", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    AmountText(picked.income, style = MaterialTheme.typography.titleSmall, color = palette.income, fontWeight = FontWeight.Bold)
+                }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text("Chi tiêu", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    AmountText(picked.expense, style = MaterialTheme.typography.titleSmall, color = palette.expense, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }

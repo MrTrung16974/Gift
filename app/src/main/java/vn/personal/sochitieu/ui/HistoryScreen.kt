@@ -18,6 +18,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -76,6 +79,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -110,6 +114,7 @@ import vn.personal.sochitieu.domain.toIndex
 import vn.personal.sochitieu.domain.Refunds
 import vn.personal.sochitieu.domain.Splits
 import vn.personal.sochitieu.domain.toLocalDate
+import vn.personal.sochitieu.domain.weekday
 import vn.personal.sochitieu.service.BankNotificationListener
 import java.time.Instant
 import java.time.LocalDate
@@ -217,6 +222,8 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
             q in haystack || (qDigits.isNotEmpty() && qDigits in tx.amount.toString())
         }.groupBy { it.occurredAt.toLocalDate(zone) }
     }
+
+    val shownList = remember(shown) { shown.values.flatten() }
 
     Box(modifier.fillMaxSize()) {
         LazyColumn(
@@ -369,19 +376,31 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        if (shownSurplus > 0) {
-                            Text(
-                                "Chênh lệch gồm ${displayVnd(shownSurplus, LocalHideAmounts.current)} trả dư, hoàn tiền chưa gắn.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.78f),
-                            )
-                        }
-                        if (shownSetAside > 0) {
-                            Text(
-                                "Chênh lệch đã trừ ${displayVnd(shownSetAside, LocalHideAmounts.current)} gửi tiết kiệm.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.78f),
-                            )
+                        if (shownSurplus > 0 || shownSetAside > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.White.copy(alpha = 0.1f),
+                            ) {
+                                Column(
+                                    Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    if (shownSurplus > 0) {
+                                        Text(
+                                            "Chênh lệch gồm ${displayVnd(shownSurplus, LocalHideAmounts.current)} trả dư, hoàn tiền chưa gắn.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.84f),
+                                        )
+                                    }
+                                    if (shownSetAside > 0) {
+                                        Text(
+                                            "Chênh lệch đã trừ ${displayVnd(shownSetAside, LocalHideAmounts.current)} gửi tiết kiệm.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.84f),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -471,6 +490,58 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
                 ) { filter = it }
             }
 
+            // Tóm tắt nhanh khi đang tìm kiếm hoặc lọc theo loại giao dịch
+            val showFilterSummary = shownList.isNotEmpty() && (query.isNotBlank() || filter in listOf(Filter.EXPENSE, Filter.INCOME, Filter.TRANSFER, Filter.SAVING))
+            if (showFilterSummary) {
+                item(key = "filter_summary") {
+                    val hidden = LocalHideAmounts.current
+                    val sumExpense = remember(shownList) { shownList.sumOf(BudgetCalculator::spentOf) }
+                    val sumIncome = remember(shownList) { shownList.sumOf(ReportBuilder::incomeOf) }
+                    val sumTransfer = remember(shownList) { shownList.filter { it.type == TxType.TRANSFER }.sumOf { it.amount } }
+                    val sumSaving = remember(shownList) { shownList.filter { it.type == TxType.SAVING }.sumOf { it.amount } }
+                    val summaryParts = buildList {
+                        if (filter == Filter.TRANSFER) add("Tổng chuyển ${displayVnd(sumTransfer, hidden)}")
+                        else if (filter == Filter.SAVING) add("Tổng ${displayVnd(sumSaving, hidden)}")
+                        else {
+                            if (sumExpense > 0) add("Chi ${displayVnd(sumExpense, hidden)}")
+                            if (sumIncome > 0) add("Thu ${displayVnd(sumIncome, hidden)}")
+                        }
+                    }.joinToString(" · ")
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = palette.cardSurface,
+                        border = BorderStroke(1.dp, palette.cardBorder),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    "${shownList.size} giao dịch phù hợp",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                if (summaryParts.isNotEmpty()) {
+                                    Text(
+                                        summaryParts,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            StatusPill(
+                                text = "Xóa lọc",
+                                color = MaterialTheme.colorScheme.primary,
+                                onClick = { query = ""; filter = Filter.ALL },
+                            )
+                        }
+                    }
+                }
+            }
+
             if (filter == Filter.WAITING && waiting > 0) {
                 item(key = "waiting_summary") {
                     NoticeBanner(
@@ -532,11 +603,23 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    date.show(),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                val dayLabel = when (date) {
+                                    today -> "Hôm nay"
+                                    today.minusDays(1) -> "Hôm qua"
+                                    else -> "${weekday(date)}, ${date.show()}"
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        dayLabel,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        "· ${list.size} GD",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                    )
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     if (dayIncome > 0) {
                                         AmountText(
@@ -639,33 +722,38 @@ private fun MonthSwitcherStrip(
     onToggleAll: () -> Unit,
     onJumpToday: () -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+    Row(
+        Modifier.padding(top = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         if (!allMonths) {
-            IconButton(onPrev, Modifier.size(28.dp)) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Tháng trước", Modifier.size(18.dp))
-            }
-            Text(
-                "Tháng ${monthText(selectedMonth)}",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            IconButton(onNext, Modifier.size(28.dp)) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Tháng sau", Modifier.size(18.dp))
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onPrev, Modifier.size(32.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Tháng trước", Modifier.size(18.dp))
+                    }
+                    Text(
+                        "Th ${monthText(selectedMonth)}",
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    IconButton(onNext, Modifier.size(32.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Tháng sau", Modifier.size(18.dp))
+                    }
+                }
             }
             if (selectedMonth != currentMonthIndex) {
-                Surface(
+                StatusPill(
+                    text = "Tháng này",
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    background = MaterialTheme.colorScheme.primaryContainer,
                     onClick = onJumpToday,
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                ) {
-                    Text(
-                        "Tháng này",
-                        Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                }
-                Spacer(Modifier.width(4.dp))
+                )
             }
         }
         Surface(
@@ -674,10 +762,11 @@ private fun MonthSwitcherStrip(
             color = if (allMonths) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
             Text(
-                if (allMonths) "Đang xem: Tất cả" else "Tất cả",
-                Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                style = MaterialTheme.typography.labelSmall,
+                if (allMonths) "Tất cả các tháng" else "Tất cả",
+                Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.labelMedium,
                 color = if (allMonths) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = if (allMonths) FontWeight.SemiBold else FontWeight.Medium,
             )
         }
     }
@@ -1029,7 +1118,7 @@ private fun signedAmount(tx: TransactionEntity) = when (tx.type) {
     TxType.TRANSFER, TxType.SAVING -> formatVnd(tx.amount)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun TransactionDetailSheet(
     tx: TransactionEntity,
@@ -1120,6 +1209,7 @@ internal fun TransactionDetailSheet(
                         if (tx.type == TxType.TRANSFER) routeText(tx, other) else tx.content.ifBlank { "Không có nội dung" },
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
                     )
                     Hint(dateTimeText(tx.occurredAt))
                     tx.balance?.let {
@@ -1270,11 +1360,18 @@ internal fun TransactionDetailSheet(
                         Text(if (Parts.isSplit(tx)) "Danh mục của phần còn lại" else "Danh mục chi tiêu", style = MaterialTheme.typography.titleSmall)
                     }
                     Spacer(Modifier.height(8.dp))
-                    Choices<CategoryEntity?>(
-                        options = listOf(null) + categories,
-                        selected = categories.find { it.id == tx.categoryId },
-                        label = { it?.name ?: "Chưa phân loại" },
-                    ) { scope.launch { c.ledger.setCategory(tx.id, it?.id) } }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        (listOf(null) + categories).forEach { cat ->
+                            StyledFilterChip(
+                                selected = cat?.id == tx.categoryId,
+                                label = cat?.name ?: "Chưa phân loại",
+                                onClick = { scope.launch { c.ledger.setCategory(tx.id, cat?.id) } },
+                            )
+                        }
+                    }
                     if (tx.payee.isNotEmpty()) Hint("Người nhận: ${tx.payee.replace("|", " · ")}", Modifier.padding(top = 8.dp))
                     if (tx.categorySource == CategorySource.KEYWORD && tx.billId == null) Hint("Tự xếp theo từ khóa.", Modifier.padding(top = 4.dp))
                     if (tx.categorySource == CategorySource.LEARNED) Hint("Tự xếp vì giống những lần bạn đã chọn.", Modifier.padding(top = 4.dp))
@@ -1307,11 +1404,18 @@ internal fun TransactionDetailSheet(
                         Hint("Thêm các khoản cố định (tiền nhà, điện, mạng…) ở mục Định kỳ để gắn giao dịch này.")
                     } else {
                         val bill = bills.find { it.id == tx.billId }
-                        Choices<MonthlyBillEntity?>(
-                            options = listOf(null) + bills,
-                            selected = bill,
-                            label = { it?.name ?: "Không phải" },
-                        ) { scope.launch { c.ledger.setBill(tx.id, it) } }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            (listOf(null) + bills).forEach { b ->
+                                StyledFilterChip(
+                                    selected = b?.id == bill?.id,
+                                    label = b?.name ?: "Không phải",
+                                    onClick = { scope.launch { c.ledger.setBill(tx.id, b) } },
+                                )
+                            }
+                        }
 
                         val month = tx.billMonth
                         if (bill != null && month != null) {
@@ -1369,7 +1473,7 @@ private fun MergeDialog(tx: TransactionEntity, all: List<TransactionEntity>, onC
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun TransactionEditorSheet(
     initial: TransactionEntity?,
@@ -1419,14 +1523,23 @@ internal fun TransactionEditorSheet(
             Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(
-                if (isEdit) "Chỉnh sửa giao dịch" else "Ghi giao dịch mới",
-                style = MaterialTheme.typography.headlineSmall,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconSquircle(
+                    icon = if (direction == Direction.OUT) AppIcons.ArrowUpRight else AppIcons.ArrowDownLeft,
+                    tint = if (isTransfer) palette.transfer else if (direction == Direction.OUT) palette.expense else palette.income,
+                    size = 42.dp,
+                    iconSize = 20.dp,
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(if (isEdit) "Chỉnh sửa giao dịch" else "Ghi giao dịch mới", style = MaterialTheme.typography.headlineSmall)
+                    Hint(if (isEdit) "Cập nhật thông tin và tự động đồng bộ báo cáo" else "Ghi nhanh tiền mặt hoặc giao dịch ngân hàng")
+                }
+            }
 
             if (!isTransfer) {
                 // Bộ chọn Chi / Thu dạng viên nang nổi bật
@@ -1487,25 +1600,23 @@ internal fun TransactionEditorSheet(
                 Text("Ngày giao dịch", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val today = LocalDate.now(zone)
                 val currentDate = at.toLocalDate(zone)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val isCustomDate = currentDate != today && currentDate != today.minusDays(1)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     listOf(today to "Hôm nay", today.minusDays(1) to "Hôm qua").forEach { (d, label) ->
-                        val active = currentDate == d
-                        Surface(
+                        StyledFilterChip(
+                            selected = currentDate == d,
+                            label = label,
                             onClick = { at = d.atTime(LocalTime.now()).atZone(zone).toInstant().toEpochMilli() },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        ) {
-                            Text(
-                                label,
-                                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        )
                     }
-                    OutlinedButton({ pickingDate = true }, shape = RoundedCornerShape(12.dp)) {
-                        Text(if (currentDate != today && currentDate != today.minusDays(1)) currentDate.show() else "Chọn ngày")
-                    }
+                    StyledFilterChip(
+                        selected = isCustomDate,
+                        label = if (isCustomDate) currentDate.show() else "Chọn ngày khác…",
+                        onClick = { pickingDate = true },
+                    )
                 }
             }
 
@@ -1518,11 +1629,18 @@ internal fun TransactionEditorSheet(
                 if (direction == Direction.OUT) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Danh mục", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Choices<CategoryEntity?>(
-                            options = listOf(null) + categories,
-                            selected = categories.find { it.id == categoryId },
-                            label = { it?.name ?: "Tự động theo từ khóa" },
-                        ) { categoryId = it?.id }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            (listOf(null) + categories).forEach { cat ->
+                                StyledFilterChip(
+                                    selected = cat?.id == categoryId,
+                                    label = cat?.name ?: "Tự động theo từ khóa",
+                                    onClick = { categoryId = cat?.id },
+                                )
+                            }
+                        }
                     }
                 }
             }
