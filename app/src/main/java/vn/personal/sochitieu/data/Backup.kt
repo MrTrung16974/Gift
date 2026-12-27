@@ -46,7 +46,7 @@ data class BackupData(
     val monthStartDay: Int? = null,
     val monthStarts: Map<Int, String> = emptyMap(),
 ) {
-    companion object { const val VERSION = 15 }
+    companion object { const val VERSION = 16 }
 }
 
 @OptIn(ExperimentalSerializationApi::class)

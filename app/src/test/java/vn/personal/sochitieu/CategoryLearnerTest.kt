@@ -53,8 +53,33 @@ class CategoryLearnerTest {
 
     @Test fun repeatedCorrectionsBeatTheKeyword() {
         assertEquals(move to CategorySource.KEYWORD, guess("GRAB", "").let { it.categoryId to it.source })
-        assertEquals(move, guess("GRAB", "", pick(1, food, "GRAB")).categoryId)
+        val once = guess("GRAB", "", pick(1, food, "GRAB"))
+        assertEquals("sửa một lần thì hỏi lại", null to listOf(food, move), once.categoryId to once.suggestions)
+        assertNull("nội dung khác nhưng cùng từ khóa", guess("GRAB chuyen xe toi", "", pick(1, food, "GRAB mon ngon")).categoryId)
+        assertEquals("chọn lại đúng mục thì từ khóa chạy tiếp", move, guess("GRAB xe", "", pick(1, food, "GRAB mon ngon"), pick(2, move, "GRAB ve nha")).categoryId)
         assertEquals(food, guess("GRAB", "", pick(1, food, "GRAB"), pick(2, food, "GRAB thanh toan")).categoryId)
+    }
+
+    @Test fun findsSimilarOnesButKeepsWhatTheUserChose() {
+        val chosen = pick(1, food, payee = "CO LAN")
+        val all = listOf(
+            chosen, tx(2).copy(payee = "CO LAN|19031234568888"), pick(3, move, payee = "CO LAN", source = CategorySource.KEYWORD),
+            pick(4, move, payee = "CO LAN"), tx(5).copy(payee = "ANH BA"), tx(6).copy(payee = "CO LAN", billId = 1), pick(7, food, payee = "CO LAN", source = CategorySource.LEARNED),
+        )
+        assertEquals(listOf(2L, 3L), CategoryLearner.similar(chosen, all, own).map { it.id }.sorted())
+        assertEquals(emptyList<Long>(), CategoryLearner.similar(chosen.copy(categoryId = null), all, own).map { it.id })
+    }
+
+    @Test fun groupsUncategorizedByPayeeThenContent() {
+        val all = listOf(
+            tx(1, content = "an trua").copy(payee = "CO LAN"), tx(2, content = "ck").copy(payee = "19031234568888"),
+            tx(3, content = "tien hoa").copy(payee = "CO LAN|19031234568888"), tx(4, content = "an trua").copy(payee = "ANH BA"),
+            tx(5, content = "Tra sua 21/12"), tx(6, content = "tra sua"), tx(7), tx(8), pick(9, food, "tra sua"), tx(10, type = vn.personal.sochitieu.domain.TxType.SAVING),
+        )
+        val groups = CategoryLearner.groups(all, rules, own)
+        assertEquals(setOf(setOf(1L, 2L, 3L), setOf(5L, 6L), setOf(4L), setOf(7L), setOf(8L)), groups.map { g -> g.txs.map { it.id }.toSet() }.toSet())
+        assertEquals("CO LAN" to true, groups.first().let { it.title to it.mixed })
+        assertEquals(listOf(food), groups.single { g -> g.txs.any { it.id == 5L } }.suggestions)
     }
 
     @Test fun contentMustNotContradictThePayee() {

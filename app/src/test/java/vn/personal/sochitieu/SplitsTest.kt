@@ -36,6 +36,38 @@ class SplitsTest {
         for (amount in listOf(1L, 999L, 50_000L, 1_234_567L)) for (n in 2..12) assertTrue(Splits.owed(amount, n) in 0..amount)
     }
 
+    @Test fun everyoneCanOweADifferentAmount() {
+        // 1 triệu, 3 người: hai người kia trả 450 và 200 nghìn, phần mình 350 nghìn.
+        val uneven = Splits.withShares(dinner.copy(people = 3, owed = 668_000), listOf(450_000, 200_000))!!
+        assertEquals(listOf(3L, 650_000L), listOf(uneven.people.toLong(), uneven.owed))
+        assertEquals(listOf(450_000L, 200_000L), Splits.sharesOf(uneven))
+        assertEquals("chia đều", listOf(250_000L, 250_000L, 250_000L), Splits.sharesOf(dinner))
+        assertEquals("chỉ biết tổng", emptyList<Long>(), Splits.sharesOf(dinner.copy(owed = 700_000)))
+        for (bad in listOf(emptyList(), listOf(450_000L, 0L), listOf(900_000L, 200_000L))) assertEquals(null, Splits.withShares(dinner, bad))
+
+        // Tiền vào đúng số của một người thì gợi ý khoản này trước, dù có khoản khác mới hơn.
+        val taxi = tx(5, amount = 900_000, time = at("2026-12-22T22:00:00")).copy(people = 2, owed = 450_000)
+        assertEquals(listOf(1L, 5L), Splits.waitingFor(paid(9, 200_000), listOf(uneven, taxi)).map { it.id })
+        assertEquals("số chia đều không còn đúng", listOf(5L, 1L), Splits.waitingFor(paid(9, 334_000), listOf(uneven, taxi)).map { it.id })
+
+        val rows = listOf(uneven, paid(2, 200_000).copy(repaysId = 1))
+        val after = Splits.repair(rows).single { it.id == 1L }
+        assertEquals(listOf(450_000L, 800_000L), listOf(Splits.remaining(after), BudgetCalculator.spentOf(after)))
+        assertEquals(uneven.shares, after.shares)
+        assertEquals(listOf(false, true), Splits.paidShares(after, listOf(200_000)))
+        assertEquals("trả gộp đủ tổng", listOf(true, true), Splits.paidShares(after.copy(reimbursed = 650_000), listOf(650_000)))
+        val same = Splits.withShares(dinner, listOf(300_000, 300_000))!!
+        assertEquals("một lần trả chỉ tính cho một người", listOf(true, false), Splits.paidShares(same.copy(reimbursed = 300_000), listOf(300_000)))
+
+        assertEquals("sửa số tiền: số từng người được giữ", 650_000L, Splits.owedAfter(uneven, 1_200_000))
+        assertEquals("chia đều thì tính lại", 900_000L, Splits.owedAfter(dinner, 1_200_000))
+        // Tổng trùng với chia đều vẫn là số nhập tay.
+        assertEquals(750_000L, Splits.owedAfter(Splits.withShares(dinner, listOf(400_000, 250_000, 100_000))!!, 1_200_000))
+        assertEquals("thôi chờ thì bỏ số từng người", "", Splits.repair(listOf(uneven.copy(owed = 0))).single().shares)
+        assertEquals("khoản chi nhỏ hơn tổng", "", Splits.repair(listOf(uneven.copy(amount = 500_000))).single().shares)
+        assertEquals("đổi loại", "", Splits.repair(listOf(uneven.copy(type = TxType.TRANSFER))).single().shares)
+    }
+
     @Test fun repaymentsReduceTheExpenseAndAreNotIncome() {
         val rows = listOf(dinner, paid(2, 250_000).copy(repaysId = 1), paid(3, 250_000, Bank.TIMO).copy(repaysId = 1), paid(4, 90_000))
         val fixed = Splits.repair(rows).associateBy { it.id }

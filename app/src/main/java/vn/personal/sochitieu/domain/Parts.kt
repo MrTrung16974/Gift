@@ -42,7 +42,7 @@ object Parts {
         return of(tx).map { part ->
             amountSoFar += part.amount
             val upTo = paid * amountSoFar / tx.amount
-            tx.copy(categoryId = part.categoryId, amount = part.amount, reimbursed = upTo - paidSoFar, people = 0, owed = 0, parts = "")
+            tx.copy(categoryId = part.categoryId, amount = part.amount, reimbursed = upTo - paidSoFar, people = 0, owed = 0, parts = "", shares = "")
                 .also { paidSoFar = upTo }
         }
     }

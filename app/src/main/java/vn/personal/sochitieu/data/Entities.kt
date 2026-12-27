@@ -56,6 +56,8 @@ data class TransactionEntity(
     val inPlan: Boolean? = null,
     /** Phần tiền thuộc mục khác với [categoryId], dạng "mục:số tiền;…"; trống = không chia. Xem Parts. */
     @ColumnInfo(defaultValue = "") val parts: String = "",
+    /** Số từng người khác phải trả khi chia không đều, dạng "số tiền;…", tổng luôn bằng [owed]; trống = chia đều. Xem Splits. */
+    @ColumnInfo(defaultValue = "") val shares: String = "",
 )
 
 /** Khoản phải đóng hàng tháng: tiền nhà, điện, trả góp... Tháng lưu theo YearMonth.toIndex(). */

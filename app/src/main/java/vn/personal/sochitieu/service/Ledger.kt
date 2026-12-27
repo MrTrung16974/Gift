@@ -77,10 +77,17 @@ class Ledger(
     suspend fun setSplit(id: Long, people: Int) = change {
         val tx = dao.transaction(id)?.takeIf { it.type == TxType.EXPENSE } ?: return@change
         val count = if (people < 2) 0 else people
-        dao.update(tx.copy(people = count, owed = Splits.owed(tx.amount, count), needsReview = false))
+        dao.update(tx.copy(people = count, owed = Splits.owed(tx.amount, count), shares = "", needsReview = false))
     }
 
-    /** Sửa tay tổng số chờ nhận (mỗi người một khác), hoặc thôi chờ phần còn lại. */
+    /** Chia không đều: [others] là số từng người khác phải trả, phần còn lại là của mình. Tiền đã gắn vẫn giữ. */
+    suspend fun setShares(id: Long, others: List<Long>) = change {
+        val tx = dao.transaction(id)?.takeIf { it.type == TxType.EXPENSE } ?: return@change
+        Splits.withShares(tx, others)?.let { dao.update(it.copy(needsReview = false)) }
+        Unit
+    }
+
+    /** Sửa tay tổng số chờ nhận, hoặc thôi chờ phần còn lại. */
     suspend fun setOwed(id: Long, owed: Long) = change {
         dao.transaction(id)?.takeIf { it.type == TxType.EXPENSE }?.let { dao.update(it.copy(owed = owed)) }
         Unit
@@ -571,8 +578,8 @@ class Ledger(
                 direction = direction,
                 type = nextType,
                 amount = amount,
-                // Chia đều thì tính lại theo số tiền mới; số chờ nhận sửa tay được giữ.
-                owed = if (current.owed == Splits.owed(current.amount, current.people)) Splits.owed(amount, current.people) else current.owed,
+                // Chia đều thì tính lại theo số tiền mới; số nhập tay được giữ.
+                owed = Splits.owedAfter(current, amount),
                 occurredAt = occurredAt,
                 content = cleanContent,
                 categoryId = if (nextType == TxType.EXPENSE) categoryId else null,
@@ -737,6 +744,24 @@ class Ledger(
     suspend fun setCategory(id: Long, categoryId: Long?) = change {
         dao.transaction(id)?.let { dao.update(withPayee(it).copy(categoryId = categoryId, categorySource = sourceOf(categoryId))) }
         Unit
+    }
+
+    /** Danh mục của một giao dịch trước khi được xếp hàng loạt, để hoàn tác. */
+    data class Before(val id: Long, val categoryId: Long?, val source: CategorySource, val now: Long)
+
+    /** Xếp nhiều khoản chi vào [categoryId] trong một lần; coi như người dùng tự chọn từng khoản. */
+    suspend fun setCategories(ids: List<Long>, categoryId: Long): List<Before> = change {
+        ids.mapNotNull { dao.transaction(it) }.filter { it.type == TxType.EXPENSE && it.billId == null }.map { tx ->
+            dao.update(withPayee(tx).copy(categoryId = categoryId, categorySource = CategorySource.MANUAL))
+            Before(tx.id, tx.categoryId, tx.categorySource, categoryId)
+        }
+    }
+
+    /** Khoản đã được đổi sang mục khác sau đó thì để nguyên. */
+    suspend fun undoCategories(before: List<Before>) = change {
+        before.forEach { b ->
+            dao.transaction(b.id)?.takeIf { it.categoryId == b.now }?.let { dao.update(it.copy(categoryId = b.categoryId, categorySource = b.source)) }
+        }
     }
 
     /** Chia khoản chi ra nhiều mục: [extra] là các phần tách ra, phần còn lại thuộc [categoryId]. Danh sách trống là thôi chia. */

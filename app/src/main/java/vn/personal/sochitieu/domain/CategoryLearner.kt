@@ -22,22 +22,94 @@ object CategoryLearner {
     /** @param suggestions danh mục nên hỏi trước nếu [categoryId] là null. */
     data class Guess(val categoryId: Long?, val source: CategorySource, val suggestions: List<Long>)
 
-    fun guess(tx: TransactionEntity, history: List<TransactionEntity>, rules: List<CategoryRuleEntity>, ownNames: List<String>): Guess {
-        val picks = history.filter { it.id != tx.id && it.categorySource == CategorySource.MANUAL && it.categoryId != null && it.billId == null }
-        val key = contentKey(tx.content, ownNames)
-        val byPayee = count(picks.filter { Payee.same(it.payee, tx.payee) })
-        val byContent = if (key == null) emptyMap() else count(picks.filter { contentKey(it.content, ownNames) == key })
-        val keyword = Categorizer.categorize(tx.content, rules)
-        val suggestions = (ranked(byPayee) + ranked(byContent) + listOfNotNull(keyword)).distinct()
+    fun guess(tx: TransactionEntity, history: List<TransactionEntity>, rules: List<CategoryRuleEntity>, ownNames: List<String>): Guess =
+        Habits(history, rules, ownNames).guess(tx)
 
-        // Người từng nhận tiền cho nhiều việc khác nhau (người nhà): luôn hỏi.
-        if (byPayee.size > 1) return Guess(null, CategorySource.NONE, suggestions)
-        val learned = sure(byPayee) ?: sure(byContent)?.takeIf { byPayee.isEmpty() || it in byPayee }
-        return when {
-            learned != null -> Guess(learned, CategorySource.LEARNED, suggestions)
-            keyword != null -> Guess(keyword, CategorySource.KEYWORD, suggestions)
-            else -> Guess(null, CategorySource.NONE, suggestions)
+    /** Những lần người dùng đã chọn, đọc sẵn một lần để đoán cho nhiều giao dịch. */
+    class Habits(history: List<TransactionEntity>, private val rules: List<CategoryRuleEntity>, private val ownNames: List<String>) {
+        private class Pick(val tx: TransactionEntity, val key: String?)
+
+        private val picks = history.filter { it.categorySource == CategorySource.MANUAL && it.categoryId != null && it.billId == null }
+            .sortedWith(compareByDescending<TransactionEntity> { it.occurredAt }.thenByDescending { it.id })
+            .map { Pick(it, contentKey(it.content, ownNames)) }
+
+        fun guess(tx: TransactionEntity): Guess {
+            val key = contentKey(tx.content, ownNames)
+            val others = picks.filter { it.tx.id != tx.id }
+            val byPayee = count(others.filter { Payee.same(it.tx.payee, tx.payee) }.map { it.tx })
+            val byContent = if (key == null) emptyMap() else count(others.filter { it.key == key }.map { it.tx })
+            val rule = Categorizer.match(tx.content, rules)
+            val suggestions = (ranked(byPayee) + ranked(byContent) + listOfNotNull(rule?.categoryId)).distinct()
+
+            // Người từng nhận tiền cho nhiều việc khác nhau (người nhà): luôn hỏi.
+            if (byPayee.size > 1) return Guess(null, CategorySource.NONE, suggestions)
+            val learned = sure(byPayee) ?: sure(byContent)?.takeIf { byPayee.isEmpty() || it in byPayee }
+            return when {
+                learned != null -> Guess(learned, CategorySource.LEARNED, suggestions)
+                rule != null && !corrected(rule, byPayee.keys + byContent.keys, others) -> Guess(rule.categoryId, CategorySource.KEYWORD, suggestions)
+                else -> Guess(null, CategorySource.NONE, (suggestions + listOfNotNull(rule?.let { lastPick(it, others) })).distinct())
+            }
         }
+
+        /** Từ khóa vừa bị người dùng sửa sang mục khác thì hỏi lại, đến khi họ chọn đúng mục của từ khóa. */
+        private fun corrected(rule: CategoryRuleEntity, same: Set<Long>, others: List<Pick>) =
+            same.any { it != rule.categoryId } || lastPick(rule, others).let { it != null && it != rule.categoryId }
+
+        /** Lần chọn gần nhất cho một khoản do chính từ khóa này quyết định. */
+        private fun lastPick(rule: CategoryRuleEntity, others: List<Pick>): Long? {
+            val word = listOf(rule)
+            return others.firstOrNull { Categorizer.match(it.tx.content, word) != null && Categorizer.match(it.tx.content, rules)?.id == rule.id }?.tx?.categoryId
+        }
+    }
+
+    /** Khoản chi còn thiếu danh mục. */
+    fun isOpen(tx: TransactionEntity) = tx.categoryId == null && canFill(tx)
+
+    private fun canFill(tx: TransactionEntity) = tx.type == TxType.EXPENSE && tx.billId == null && tx.parts.isEmpty() &&
+        tx.reimbursed < tx.amount && tx.transferState != TransferState.PENDING
+
+    /** Các khoản cùng thói quen với [tx] nên theo danh mục [tx] vừa được chọn. Khoản người dùng đã tự chọn thì không đụng tới. */
+    fun similar(tx: TransactionEntity, all: List<TransactionEntity>, ownNames: List<String>): List<TransactionEntity> {
+        val category = tx.categoryId ?: return emptyList()
+        val key = contentKey(tx.content, ownNames)
+        return all.filter {
+            it.id != tx.id && canFill(it) && it.categoryId != category &&
+                (it.categoryId == null || it.categorySource == CategorySource.KEYWORD || it.categorySource == CategorySource.LEARNED) &&
+                (Payee.same(it.payee, tx.payee) || (key != null && contentKey(it.content, ownNames) == key))
+        }.sortedByDescending { it.occurredAt }
+    }
+
+    /** Các khoản nên được hỏi chung một lần; [mixed] là cùng người nhận nhưng nội dung khác nhau, cần xem kỹ. */
+    data class Group(val title: String, val txs: List<TransactionEntity>, val mixed: Boolean, val suggestions: List<Long>)
+
+    /** Gom các khoản chưa phân loại theo người nhận, không có thì theo nội dung; nhóm nhiều khoản đứng trước. */
+    fun groups(all: List<TransactionEntity>, rules: List<CategoryRuleEntity>, ownNames: List<String>): List<Group> {
+        val habits = Habits(all, rules, ownNames)
+        val groups = mutableListOf<MutableList<TransactionEntity>>()
+        val byName = mutableMapOf<String, MutableList<TransactionEntity>>()
+        all.filter(::isOpen).sortedByDescending { it.occurredAt }.forEach { tx ->
+            // Chỉ nối qua người nhận hoặc qua nội dung, không nối cả hai, để hai người khác nhau không bị gom vì cùng ghi "an trua".
+            val names = Payee.parts(tx.payee).map { "p:$it" }.ifEmpty { listOfNotNull(contentKey(tx.content, ownNames)?.let { "c:$it" }) }
+            val found = names.mapNotNull(byName::get).distinctBy { System.identityHashCode(it) }
+            val group = found.firstOrNull() ?: mutableListOf<TransactionEntity>().also { groups += it }
+            found.drop(1).forEach { other ->
+                group += other
+                groups.removeAll { it === other }
+                byName.entries.filter { it.value === other }.forEach { it.setValue(group) }
+            }
+            group += tx
+            names.forEach { byName[it] = group }
+        }
+        return groups.map { list ->
+            val txs = list.sortedByDescending { it.occurredAt }
+            val name = txs.flatMap { Payee.parts(it.payee) }.firstOrNull { it.any(Char::isLetter) }
+            Group(
+                title = name ?: txs.first().content.ifBlank { txs.flatMap { Payee.parts(it.payee) }.firstOrNull() ?: "Không có nội dung" },
+                txs = txs,
+                mixed = txs.mapNotNull { contentKey(it.content, ownNames) }.distinct().size > 1,
+                suggestions = habits.guess(txs.first()).suggestions,
+            )
+        }.sortedWith(compareByDescending<Group> { it.txs.size }.thenByDescending { it.txs.first().occurredAt })
     }
 
     /** Hai giao dịch được coi là cùng một thói quen: cùng người nhận hoặc cùng nội dung. */

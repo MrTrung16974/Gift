@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -72,8 +73,11 @@ fun SplitCard(tx: TransactionEntity, all: List<TransactionEntity>) = GlassCard {
     var editingOwed by remember { mutableStateOf(false) }
     var takingCash by remember { mutableStateOf(false) }
     var typingPeople by remember { mutableStateOf(false) }
+    var editingShares by remember { mutableStateOf(false) }
     val received = remember(tx, all) { all.filter { it.repaysId == tx.id } }
-    val share = Splits.share(tx.amount, tx.people)
+    val shares = Splits.sharesOf(tx)
+    val uneven = Splits.customShares(tx).isNotEmpty()
+    val paid = Splits.paidShares(tx, received.map { it.amount })
     val left = Splits.remaining(tx)
     val active = tx.owed > 0 || received.isNotEmpty()
 
@@ -93,11 +97,15 @@ fun SplitCard(tx: TransactionEntity, all: List<TransactionEntity>) = GlassCard {
         c.scope.launch { c.ledger.setSplit(tx.id, it) }
         typingPeople = false
     }
+    if (editingShares) SharesSheet(tx, { editingShares = false }) {
+        c.scope.launch { c.ledger.setShares(tx.id, it) }
+        editingShares = false
+    }
     if (editingOwed) AmountDialog("Tổng tiền mọi người trả lại", tx.owed, tx.amount, { editingOwed = false }) {
         c.scope.launch { c.ledger.setOwed(tx.id, it) }
         editingOwed = false
     }
-    if (takingCash) AmountDialog("Nhận tiền mặt", if (share > 0) minOf(share, left) else left, null, { takingCash = false }) {
+    if (takingCash) AmountDialog("Nhận tiền mặt", shares.filterIndexed { i, _ -> !paid[i] }.firstOrNull()?.coerceAtMost(left) ?: left, null, { takingCash = false }) {
         c.scope.launch { c.ledger.receiveCash(tx.id, it) }
         takingCash = false
     }
@@ -134,6 +142,14 @@ fun SplitCard(tx: TransactionEntity, all: List<TransactionEntity>) = GlassCard {
         modifier = Modifier.padding(top = 10.dp),
     ) { if (it == CUSTOM) typingPeople = true else c.scope.launch { c.ledger.setSplit(tx.id, it) } }
 
+    if (tx.people > 1) {
+        FilledTonalButton(
+            onClick = { editingShares = true },
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            shape = RoundedCornerShape(12.dp),
+        ) { Text(if (uneven) "Sửa số của từng người" else "Mỗi người một số khác nhau", maxLines = 1) }
+    }
+
     if (active) {
         Spacer(Modifier.height(12.dp))
         val targetTotal = tx.owed.coerceAtLeast(tx.reimbursed)
@@ -149,14 +165,20 @@ fun SplitCard(tx: TransactionEntity, all: List<TransactionEntity>) = GlassCard {
             border = BorderStroke(1.dp, palette.cardBorder),
         ) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (tx.people > 1 && tx.owed == Splits.owed(tx.amount, tx.people)) {
+                if (uneven) {
+                    shares.forEachIndexed { i, amount ->
+                        MoneyLine("Người ${i + 2}" + if (paid[i]) " · ✓ đã trả" else "", amount, valueColor = if (paid[i]) palette.income else Color.Unspecified)
+                    }
+                    MoneyLine("Phần của bạn", tx.amount - tx.owed)
+                    HorizontalDivider(color = palette.subtleDivider)
+                } else if (shares.isNotEmpty()) {
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("Mỗi người trả bạn", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        StatusPill(formatVnd(share), MaterialTheme.colorScheme.primary)
+                        StatusPill(formatVnd(shares.first()), MaterialTheme.colorScheme.primary)
                     }
                 }
 
@@ -562,6 +584,73 @@ private fun PeopleDialog(amount: Long, initial: Int, onClose: () -> Unit, onSave
         },
         dismissButton = { TextButton(onClose) { Text("Hủy") } },
     )
+}
+
+/** Chia không đều: nhập số từng người khác phải trả, phần còn lại là của mình. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SharesSheet(tx: TransactionEntity, onClose: () -> Unit, onSave: (List<Long>) -> Unit) {
+    val palette = LocalPalette.current
+    var digits by remember {
+        mutableStateOf(Splits.sharesOf(tx).ifEmpty { List((tx.people - 1).coerceAtLeast(1)) { 0L } }.map { if (it > 0) it.toString() else "" })
+    }
+    val amounts = digits.map { it.toLongOrNull() ?: 0 }
+    val mine = tx.amount - amounts.sum()
+    val problem = when {
+        mine < 0 -> "Tổng đang vượt khoản chi ${formatVnd(-mine)}."
+        amounts.any { it <= 0 } -> "Nhập số tiền cho từng người, hoặc bỏ người không phải trả."
+        else -> null
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.background,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column {
+                Text("Chia ${formatVnd(tx.amount)} cho ${digits.size + 1} người", style = MaterialTheme.typography.headlineSmall)
+                Hint("Nhập số từng người phải trả bạn, app tự tính phần của bạn.")
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, palette.cardBorder),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                    MoneyLine("Phần của bạn", mine.coerceAtLeast(0), bold = true, valueColor = if (mine < 0) MaterialTheme.colorScheme.error else Color.Unspecified)
+                    // Để ở đây vì bàn phím che phần dưới của bảng.
+                    if (problem != null) Hint(problem)
+                }
+            }
+            digits.forEachIndexed { i, value ->
+                Column {
+                    MoneyInputField("Người ${i + 2}", value, { next -> digits = digits.mapIndexed { j, old -> if (j == i) next else old } }, presets = emptyList())
+                    if (digits.size > 1) TextButton(
+                        onClick = { digits = digits.filterIndexed { j, _ -> j != i } },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                    ) { Text("Bỏ người này", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+            TextButton({ digits = digits + "" }) { Text("+ Thêm người") }
+            Button(
+                onClick = { onSave(amounts) },
+                enabled = problem == null,
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(16.dp),
+            ) { Text("Lưu cách chia", style = MaterialTheme.typography.titleMedium) }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
 }
 
 /** @param waiting số còn chờ của mỗi khoản, nếu cần hiện. */

@@ -4,11 +4,12 @@ import vn.personal.sochitieu.data.CategoryRuleEntity
 
 object Categorizer {
     /** Từ khóa dài hơn được ưu tiên, để "GRABFOOD" thắng "GRAB". */
-    fun categorize(content: String, rules: List<CategoryRuleEntity>): Long? {
+    fun categorize(content: String, rules: List<CategoryRuleEntity>): Long? = match(content, rules)?.categoryId
+
+    /** Từ khóa nào quyết định danh mục của [content]. */
+    fun match(content: String, rules: List<CategoryRuleEntity>): CategoryRuleEntity? {
         val folded = content.foldForKeywords()
-        return rules.sortedByDescending { it.keyword.length }
-            .firstOrNull { containsWord(folded, it.keyword.foldVietnamese()) }
-            ?.categoryId
+        return rules.sortedByDescending { it.keyword.length }.firstOrNull { containsWord(folded, it.keyword.foldVietnamese()) }
     }
 
     class Default(val name: String, val isBill: Boolean, vararg val keywords: String)

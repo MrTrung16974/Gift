@@ -90,6 +90,7 @@ import vn.personal.sochitieu.data.MonthlyBillEntity
 import vn.personal.sochitieu.data.TransactionEntity
 import vn.personal.sochitieu.domain.Bank
 import vn.personal.sochitieu.domain.BudgetCalculator
+import vn.personal.sochitieu.domain.CategoryLearner
 import vn.personal.sochitieu.domain.CategorySource
 import vn.personal.sochitieu.domain.Deduplicator
 import vn.personal.sochitieu.domain.Direction
@@ -161,6 +162,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
     }
     var editingTx by remember { mutableStateOf<TransactionEntity?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
+    var sorting by rememberSaveable { mutableStateOf(false) }
 
     val byId = remember(txs) { txs.associateBy { it.id } }
     val categoryMap = remember(categories) { categories.associateBy { it.id } }
@@ -172,6 +174,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
     }
 
     val totalReviewCount = remember(txs) { txs.count { it.needsReview } }
+    val openCount = remember(txs) { txs.count(CategoryLearner::isOpen) }
     val waiting = remember(txs) { txs.sumOf(Splits::remaining) }
     val waitingCount = remember(txs) { txs.count { Splits.remaining(it) > 0 } }
     val attentionBills = remember(bills, txs, today, cycle) { MonthlyBills.needingAttention(bills, txs, today, cycle) }
@@ -411,7 +414,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ConnectionWarning()
                     RedactionHelp()
-                    if (totalReviewCount > 0 || attentionBills.isNotEmpty() || waiting > 0) {
+                    if (totalReviewCount > 0 || openCount > 0 || attentionBills.isNotEmpty() || waiting > 0) {
                         Row(
                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -422,6 +425,14 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
                                     color = palette.warning,
                                     background = palette.warningContainer,
                                     onClick = { filter = Filter.REVIEW },
+                                )
+                            }
+                            if (openCount > 0) {
+                                StatusPill(
+                                    text = "🏷 $openCount khoản chưa phân loại",
+                                    color = MaterialTheme.colorScheme.primary,
+                                    background = MaterialTheme.colorScheme.primaryContainer,
+                                    onClick = { sorting = true },
                                 )
                             }
                             if (waiting > 0) {
@@ -694,6 +705,8 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
             },
         )
     }
+
+    if (sorting) CategorizeSheet(txs, categories) { sorting = false }
 
     if (adding) {
         TransactionEditorSheet(
@@ -1135,6 +1148,7 @@ internal fun TransactionDetailSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var merging by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var picked by remember(tx.id) { mutableStateOf<Long?>(null) }
     val other = all.find { it.id == tx.linkedTransactionId }
 
     if (merging) {
@@ -1368,10 +1382,11 @@ internal fun TransactionDetailSheet(
                             StyledFilterChip(
                                 selected = cat?.id == tx.categoryId,
                                 label = cat?.name ?: "Chưa phân loại",
-                                onClick = { scope.launch { c.ledger.setCategory(tx.id, cat?.id) } },
+                                onClick = { picked = cat?.id; scope.launch { c.ledger.setCategory(tx.id, cat?.id) } },
                             )
                         }
                     }
+                    SimilarOffer(tx, all, categories, picked)
                     if (tx.payee.isNotEmpty()) Hint("Người nhận: ${tx.payee.replace("|", " · ")}", Modifier.padding(top = 8.dp))
                     if (tx.categorySource == CategorySource.KEYWORD && tx.billId == null) Hint("Tự xếp theo từ khóa.", Modifier.padding(top = 4.dp))
                     if (tx.categorySource == CategorySource.LEARNED) Hint("Tự xếp vì giống những lần bạn đã chọn.", Modifier.padding(top = 4.dp))

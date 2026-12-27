@@ -19,13 +19,36 @@ object Splits {
     /** Tổng tiền những người khác phải trả lại. */
     fun owed(amount: Long, people: Int): Long = share(amount, people) * (people - 1).coerceAtLeast(0)
 
+    /** Số từng người khác phải trả khi chia không đều; rỗng là chia đều. */
+    fun customShares(tx: TransactionEntity): List<Long> = tx.shares.split(';').mapNotNull { it.toLongOrNull() }.filter { it > 0 }
+
+    /** Số từng người khác phải trả, chia đều hay không; rỗng khi không chia hoặc chỉ biết tổng số chờ nhận. */
+    fun sharesOf(tx: TransactionEntity): List<Long> = customShares(tx).ifEmpty {
+        if (tx.people > 1 && tx.owed == owed(tx.amount, tx.people)) List(tx.people - 1) { share(tx.amount, tx.people) } else emptyList()
+    }
+
+    /** Ghi cách chia mỗi người một số; [others] không gồm mình. null khi có người chưa có số tiền hoặc tổng lớn hơn khoản chi. */
+    fun withShares(tx: TransactionEntity, others: List<Long>): TransactionEntity? =
+        if (others.isEmpty() || others.any { it <= 0 } || others.sum() > tx.amount) null
+        else tx.copy(people = others.size + 1, owed = others.sum(), shares = others.joinToString(";"))
+
+    /** Số chờ nhận sau khi khoản chi đổi thành [amount]: chia đều thì tính lại, số đã nhập tay thì giữ. */
+    fun owedAfter(tx: TransactionEntity, amount: Long): Long =
+        if (customShares(tx).isEmpty() && tx.owed == owed(tx.amount, tx.people)) owed(amount, tx.people) else tx.owed
+
+    /** Phần nào của [sharesOf] đã có người chuyển đúng số đó; mỗi khoản nhận chỉ tính cho một người. Nhận đủ tổng thì ai cũng đã trả. */
+    fun paidShares(tx: TransactionEntity, received: List<Long>): List<Boolean> {
+        val left = received.toMutableList()
+        return sharesOf(tx).map { left.remove(it) || remaining(tx) == 0L }
+    }
+
     /** Còn chờ bao nhiêu. */
     fun remaining(tx: TransactionEntity): Long = if (tx.type == TxType.EXPENSE) (tx.owed - tx.reimbursed).coerceAtLeast(0) else 0
 
     /** Tiền vào không phải thu nhập: người khác trả lại, hoặc cửa hàng hoàn tiền. */
     fun isRepayment(tx: TransactionEntity) = tx.type == TxType.INCOME && (tx.repaysId != null || Refunds.isLoose(tx))
 
-    private fun looksLike(amount: Long, expense: TransactionEntity) = amount == share(expense.amount, expense.people) || amount == remaining(expense)
+    private fun looksLike(amount: Long, expense: TransactionEntity) = (customShares(expense).ifEmpty { listOf(share(expense.amount, expense.people)) }).contains(amount) || amount == remaining(expense)
 
     /** Các khoản đang chờ mà [income] có thể là tiền trả lại: khớp số tiền trước, rồi gần nhất. */
     fun waitingFor(income: TransactionEntity, all: List<TransactionEntity>): List<TransactionEntity> =
@@ -89,8 +112,12 @@ object Splits {
         val linked = txs.map { if (it.repaysId != null && (it.type != TxType.INCOME || it.repaysId !in expenses)) it.copy(repaysId = null) else it }
         val paid = linked.filter { it.repaysId != null }.groupBy { it.repaysId }.mapValues { (_, list) -> list.sumOf { it.amount } }
         val fixed = linked.map {
-            if (it.id !in expenses) it.copy(people = 0, owed = 0, reimbursed = 0)
-            else it.copy(owed = it.owed.coerceIn(0, it.amount), reimbursed = paid[it.id] ?: 0)
+            if (it.id !in expenses) it.copy(people = 0, owed = 0, reimbursed = 0, shares = "")
+            else {
+                val owed = it.owed.coerceIn(0, it.amount)
+                // Tổng đã bị sửa khác đi (sửa số tiền, thôi chờ) thì không còn biết ai nợ bao nhiêu.
+                it.copy(owed = owed, reimbursed = paid[it.id] ?: 0, shares = if (customShares(it).sum() == owed) it.shares else "")
+            }
         }
         return fixed.zip(txs).filter { (new, old) -> new != old }.map { it.first }
     }
