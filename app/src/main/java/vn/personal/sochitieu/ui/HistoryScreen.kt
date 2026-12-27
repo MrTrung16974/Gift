@@ -1,5 +1,10 @@
 package vn.personal.sochitieu.ui
 
+import vn.personal.sochitieu.domain.QuickEntry
+import vn.personal.sochitieu.domain.Payee
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.produceState
@@ -123,6 +128,9 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 
+/** Số danh mục hiện sẵn khi ghi tay; còn lại nằm sau "Mục khác…". */
+private const val QUICK_CATEGORIES = 6
+
 private enum class Filter(val label: String) {
     ALL("Tất cả"),
     EXPENSE("Chi"),
@@ -162,6 +170,10 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
     }
     var editingTx by remember { mutableStateOf<TransactionEntity?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
+    val newEntry = OpenRequest.newEntry
+    LaunchedEffect(newEntry) {
+        if (newEntry) { openId = null; editingTx = null; adding = true; OpenRequest.newEntry = false }
+    }
     var sorting by rememberSaveable { mutableStateOf(false) }
 
     val byId = remember(txs) { txs.associateBy { it.id } }
@@ -1510,6 +1522,40 @@ internal fun TransactionEditorSheet(
     var categoryId by rememberSaveable(initial?.id) { mutableStateOf(initial?.categoryId) }
     var at by rememberSaveable(initial?.id) { mutableLongStateOf(initial?.occurredAt ?: System.currentTimeMillis()) }
     var pickingDate by rememberSaveable { mutableStateOf(false) }
+    var allCategories by rememberSaveable { mutableStateOf(false) }
+
+    val txs by observeAllTransactions()
+    val rules by observe { it.observeRules() }
+    val own by observe { it.observeOwnAccounts() }
+    // Đoán bằng đúng cách Ledger sẽ dùng khi lưu, nên mục hiện ở đây là mục sẽ được ghi.
+    val habits by produceState<CategoryLearner.Habits?>(null, txs, rules, own) {
+        if (!isEdit) value = withContext(Dispatchers.Default) { CategoryLearner.Habits(txs, rules, own.map { it.value }) }
+    }
+    val guess by produceState<CategoryLearner.Guess?>(null, content, habits) {
+        val ready = habits
+        if (ready == null || content.isBlank()) { value = null; return@produceState }
+        delay(150)
+        value = withContext(Dispatchers.Default) {
+            val text = content.trim()
+            ready.guess(TransactionEntity(
+                bank = bank, direction = Direction.OUT, type = TxType.EXPENSE, amount = 0, occurredAt = at, postedAt = at, content = text,
+                payee = Payee.of(text, own.map { it.value }),
+            ))
+        }
+    }
+    val auto = if (isEdit) null else guess?.categoryId
+    val recent = remember(txs, isEdit) { if (isEdit) emptyList() else QuickEntry.recent(txs, System.currentTimeMillis()) }
+
+    // Mở form mới là gõ được số tiền ngay.
+    val amountFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        if (!isEdit && amount.isEmpty()) {
+            delay(300) // Đợi bảng trượt lên xong, nếu không bàn phím không hiện.
+            runCatching { amountFocus.requestFocus() }
+            keyboard?.show()
+        }
+    }
 
     if (pickingDate) {
         val state = rememberDatePickerState(at.toLocalDate(zone).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
@@ -1539,8 +1585,10 @@ internal fun TransactionEditorSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .imePadding()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 4.dp),
+        ) {
+        Column(
+            Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1592,6 +1640,7 @@ internal fun TransactionEditorSheet(
                     label = "Số tiền",
                     digits = amount,
                     onDigitsChange = { amount = it },
+                    fieldModifier = Modifier.focusRequester(amountFocus),
                 )
             } else {
                 Hint("Giao dịch đang ghép chuyển khoản nội bộ: bạn có thể sửa nội dung và thời gian. Muốn sửa số tiền, hãy tách cặp trước.")
@@ -1609,6 +1658,58 @@ internal fun TransactionEditorSheet(
                     unfocusedBorderColor = palette.cardBorder,
                 ),
             )
+
+            if (recent.isNotEmpty() && direction == Direction.OUT && content.isBlank()) {
+                val hidden = LocalHideAmounts.current
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Ghi lại khoản hay dùng", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Choices<TransactionEntity?>(recent, null, { "${it!!.content.trim()} · ${displayVnd(it.amount, hidden)}" }) { old ->
+                        if (old != null) {
+                            amount = old.amount.toString()
+                            content = old.content.trim()
+                            bank = old.bank
+                            // Mục do app tự xếp thì để app đoán lại, không coi như bạn vừa chọn.
+                            categoryId = old.categoryId.takeIf { old.categorySource == CategorySource.MANUAL }
+                        }
+                    }
+                }
+            }
+
+            if (!isTransfer && direction == Direction.OUT) {
+                val names = categories.associateBy { it.id }
+                val order = remember(categories, txs, guess) { QuickEntry.order(categories.map { it.id }, guess?.suggestions.orEmpty(), txs) }
+                val selected = categoryId ?: auto
+                val visible = if (allCategories || order.size <= QUICK_CATEGORIES + 1) order else (order.take(QUICK_CATEGORIES) + listOfNotNull(selected)).distinct()
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Danh mục", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        if (isEdit) StyledFilterChip(selected = categoryId == null, label = "Chưa phân loại", onClick = { categoryId = null })
+                        visible.mapNotNull(names::get).forEach { cat ->
+                            // Chạm lại mục đã chọn là bỏ chọn, quay về để app đoán.
+                            StyledFilterChip(selected = cat.id == selected, label = cat.name, onClick = { categoryId = if (!isEdit && cat.id == categoryId) null else cat.id })
+                        }
+                        if (visible.size < order.size) StyledFilterChip(selected = false, label = "Mục khác…", onClick = { allCategories = true })
+                    }
+                    if (!isEdit) Hint(
+                        when {
+                            categoryId != null -> "Bạn chọn mục này."
+                            auto != null && guess?.source == CategorySource.LEARNED -> "App tự chọn vì giống những lần trước. Chạm mục khác nếu chưa đúng."
+                            auto != null -> "App tự chọn theo từ khóa. Chạm mục khác nếu chưa đúng."
+                            else -> "Gõ nội dung để app tự chọn, hoặc chạm một mục."
+                        },
+                    )
+                }
+            }
+
+            if (!isTransfer) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Nguồn tiền", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Choices(Bank.entries, bank, { if (it == Bank.OTHER) "Tiền mặt / Khác" else it.label }) { bank = it }
+                }
+            }
 
             // Chọn nhanh ngày
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1634,38 +1735,15 @@ internal fun TransactionEditorSheet(
                     )
                 }
             }
-
-            if (!isTransfer) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Nguồn tiền", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Choices(Bank.entries, bank, { if (it == Bank.OTHER) "Tiền mặt / Khác" else it.label }) { bank = it }
-                }
-
-                if (direction == Direction.OUT) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Danh mục", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            (listOf(null) + categories).forEach { cat ->
-                                StyledFilterChip(
-                                    selected = cat?.id == categoryId,
-                                    label = cat?.name ?: "Tự động theo từ khóa",
-                                    onClick = { categoryId = cat?.id },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            Spacer(Modifier.height(4.dp))
+        }
 
             val parsedAmount = amount.toLongOrNull() ?: 0L
             Button(
                 onClick = {
                     scope.launch {
                         if (initial == null) {
-                            c.ledger.addManual(bank, direction, parsedAmount, at, content.trim(), categoryId)
+                            c.ledger.addManual(bank, direction, parsedAmount, at, content.trim(), categoryId.takeIf { direction == Direction.OUT })
                         } else {
                             c.ledger.updateTransaction(initial.id, bank, direction, if (isTransfer) initial.amount else parsedAmount, at, content.trim(), categoryId)
                         }
@@ -1673,12 +1751,12 @@ internal fun TransactionEditorSheet(
                     }
                 },
                 enabled = isTransfer || parsedAmount > 0,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(52.dp),
                 shape = RoundedCornerShape(16.dp),
             ) {
                 Text(if (isEdit) "Lưu thay đổi" else "Lưu giao dịch", style = MaterialTheme.typography.titleMedium)
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
         }
     }
 }

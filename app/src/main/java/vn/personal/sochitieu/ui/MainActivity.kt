@@ -1,5 +1,9 @@
 package vn.personal.sochitieu.ui
 
+import vn.personal.sochitieu.R
+import androidx.core.graphics.drawable.IconCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.content.pm.ShortcutInfoCompat
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.CircularProgressIndicator
@@ -65,13 +69,29 @@ object AppLock {
 /** Giao dịch cần mở ra vì người dùng chạm vào thông báo; chờ đến khi mở khóa xong. */
 object OpenRequest {
     var txId by mutableStateOf<Long?>(null)
+
+    /** Nhấn giữ biểu tượng app → Ghi khoản chi. */
+    var newEntry by mutableStateOf(false)
 }
 
 class MainActivity : FragmentActivity() {
-    companion object { const val OPEN_TX = "open_tx" }
+    companion object {
+        const val OPEN_TX = "open_tx"
+        const val NEW_ENTRY = "new_entry"
+    }
+
+    private fun addShortcut() {
+        val open = Intent(this, MainActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra(NEW_ENTRY, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val shortcut = ShortcutInfoCompat.Builder(this, NEW_ENTRY).setShortLabel("Ghi khoản chi")
+            .setIcon(IconCompat.createWithResource(this, R.mipmap.ic_launcher)).setIntent(open).build()
+        ShortcutManagerCompat.setDynamicShortcuts(this, listOf(shortcut))
+    }
 
     private fun readRequest(intent: Intent?) {
         intent?.getLongExtra(OPEN_TX, 0)?.takeIf { it > 0 }?.let { OpenRequest.txId = it }
+        // Mở lại từ màn hình đa nhiệm thì Android gửi lại yêu cầu cũ.
+        if (intent?.getBooleanExtra(NEW_ENTRY, false) == true && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) OpenRequest.newEntry = true
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -84,6 +104,7 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         if (savedInstanceState == null) readRequest(intent)
         updateSecureFlag()
+        addShortcut()
         setContent {
             val settings = container.settings
             val themeMode by settings.themeMode.collectAsStateWithLifecycle()
@@ -170,7 +191,7 @@ private fun LoadingLedger() {
 @Composable
 private fun MainScreen() {
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(OpenRequest.txId) { if (OpenRequest.txId != null) tab = 0 }
+    LaunchedEffect(OpenRequest.txId, OpenRequest.newEntry) { if (OpenRequest.txId != null || OpenRequest.newEntry) tab = 0 }
     val loaded by rememberContainer().transactions.collectAsStateWithLifecycle()
     val txs = loaded ?: return LoadingLedger() // Không hiện 0 đ trong lúc sổ lớn đang được đọc.
     val bills by observe { it.observeBills() }

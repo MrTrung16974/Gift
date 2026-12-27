@@ -510,13 +510,14 @@ fun MoneyInputField(
     modifier: Modifier = Modifier,
     presets: List<Pair<String, Long>> = listOf("50k" to 50_000L, "100k" to 100_000L, "200k" to 200_000L, "500k" to 500_000L, "1 tr" to 1_000_000L),
     showZeroZeroZero: Boolean = true,
+    fieldModifier: Modifier = Modifier,
 ) {
     val transformation = remember { ThousandSeparatorTransformation() }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = digits,
             onValueChange = { onDigitsChange(digitsOnly(it)) },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = fieldModifier.fillMaxWidth(),
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
             label = { Text(label) },
