@@ -1531,14 +1531,14 @@ internal fun TransactionEditorSheet(
     val habits by produceState<CategoryLearner.Habits?>(null, txs, rules, own) {
         if (!isEdit) value = withContext(Dispatchers.Default) { CategoryLearner.Habits(txs, rules, own.map { it.value }) }
     }
-    val guess by produceState<CategoryLearner.Guess?>(null, content, habits) {
+    val guess by produceState<CategoryLearner.Guess?>(null, content, amount, at, habits) {
         val ready = habits
-        if (ready == null || content.isBlank()) { value = null; return@produceState }
+        if (ready == null || (content.isBlank() && amount.isEmpty())) { value = null; return@produceState }
         delay(150)
         value = withContext(Dispatchers.Default) {
             val text = content.trim()
             ready.guess(TransactionEntity(
-                bank = bank, direction = Direction.OUT, type = TxType.EXPENSE, amount = 0, occurredAt = at, postedAt = at, content = text,
+                bank = bank, direction = Direction.OUT, type = TxType.EXPENSE, amount = amount.toLongOrNull() ?: 0, occurredAt = at, postedAt = at, content = text,
                 payee = Payee.of(text, own.map { it.value }),
             ))
         }
@@ -1659,7 +1659,7 @@ internal fun TransactionEditorSheet(
                 ),
             )
 
-            if (recent.isNotEmpty() && direction == Direction.OUT && content.isBlank()) {
+            if (recent.isNotEmpty() && direction == Direction.OUT && content.isBlank() && amount.isEmpty()) {
                 val hidden = LocalHideAmounts.current
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Ghi lại khoản hay dùng", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)

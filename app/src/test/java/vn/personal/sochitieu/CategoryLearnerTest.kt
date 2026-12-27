@@ -3,7 +3,9 @@ package vn.personal.sochitieu
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import vn.personal.sochitieu.data.CategoryEntity
 import vn.personal.sochitieu.data.CategoryRuleEntity
+import vn.personal.sochitieu.domain.Categorizer
 import vn.personal.sochitieu.domain.CategoryLearner
 import vn.personal.sochitieu.domain.CategorySource
 import vn.personal.sochitieu.domain.Payee
@@ -58,6 +60,35 @@ class CategoryLearnerTest {
         assertNull("nội dung khác nhưng cùng từ khóa", guess("GRAB chuyen xe toi", "", pick(1, food, "GRAB mon ngon")).categoryId)
         assertEquals("chọn lại đúng mục thì từ khóa chạy tiếp", move, guess("GRAB xe", "", pick(1, food, "GRAB mon ngon"), pick(2, move, "GRAB ve nha")).categoryId)
         assertEquals(food, guess("GRAB", "", pick(1, food, "GRAB"), pick(2, food, "GRAB thanh toan")).categoryId)
+    }
+
+    @Test fun amountAndHourOnlyOrderTheSuggestions() {
+        fun at(id: Long, category: Long, amount: Long, time: String) = tx(id, amount = amount, content = "ck", categoryId = category, time = at("2026-12-${time}:00")).copy(categorySource = CategorySource.MANUAL)
+        val history = listOf(
+            at(1, food, 40_000, "20T12:10"), at(2, food, 45_000, "21T11:50"), at(3, move, 40_000, "20T18:00"), at(4, move, 42_000, "21T18:20"),
+            at(5, 3, 2_000_000, "20T12:00"), at(6, 3, 2_100_000, "21T12:00"), at(7, 4, 40_000, "19T12:00"),
+        )
+        val habits = CategoryLearner.Habits(history, rules, own, ZONE)
+        fun ask(amount: Long, time: String, content: String = "ck") = habits.guess(tx(99, amount = amount, content = content, time = at("2026-12-22T$time:00")))
+        assertEquals("trưa 40k", null to listOf(food), ask(40_000, "12:05").let { it.categoryId to it.suggestions })
+        assertEquals("chiều 40k", listOf(move), ask(40_000, "18:10").suggestions)
+        assertEquals("số tiền lớn", listOf(3L), ask(2_000_000, "12:00").suggestions)
+        assertEquals("không giống lần nào", emptyList<Long>(), ask(40_000, "03:00").suggestions)
+        assertEquals("từ khóa vẫn quyết định", move, ask(40_000, "12:05", "GRAB").categoryId)
+        assertEquals("qua nửa đêm", listOf(food), CategoryLearner.Habits(listOf(at(1, food, 40_000, "20T23:30"), at(2, food, 40_000, "21T23:40")), rules, own, ZONE)
+            .guess(tx(99, amount = 40_000, time = at("2026-12-23T00:20:00"))).suggestions)
+    }
+
+    @Test fun addedKeywordsMatchPhrasesNotLookalikes() {
+        val categories = Categorizer.DEFAULTS.mapIndexed { i, d -> CategoryEntity(i + 1L, d.name) }
+        val old = Categorizer.DEFAULTS.flatMapIndexed { i, d -> d.keywords.map { CategoryRuleEntity(keyword = it, categoryId = i + 1L) } }
+        val all = old + Categorizer.missing(categories, old)
+        fun name(content: String) = Categorizer.categorize(content, all)?.let { id -> categories.single { it.id == id }.name }
+        assertEquals(listOf("Ăn uống", "Ăn uống", "Ăn uống", "Di chuyển", "Sức khỏe"), listOf("Cơm trưa", "trà sữa", "ăn phở", "gửi xe", "mua thuốc").map(::name))
+        assertEquals(listOf(null, null, null, "Mua sắm"), listOf("ung ho thanh pho", "lau lam moi gap", "GD tai ABC.COM", "SHOPEE.COM").map(::name))
+        assertEquals("chạy lại không thêm nữa", 0, Categorizer.missing(categories, all).size)
+        assertEquals("từ khóa bạn đã đặt chỗ khác thì giữ", true, Categorizer.missing(categories, old + CategoryRuleEntity(keyword = "trà sữa", categoryId = 7)).none { it.keyword == "TRA SUA" })
+        assertEquals("danh mục đã xóa", emptyList<CategoryRuleEntity>(), Categorizer.missing(emptyList(), old))
     }
 
     @Test fun findsSimilarOnesButKeepsWhatTheUserChose() {

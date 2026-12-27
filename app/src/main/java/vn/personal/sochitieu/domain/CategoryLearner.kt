@@ -2,6 +2,10 @@ package vn.personal.sochitieu.domain
 
 import vn.personal.sochitieu.data.CategoryRuleEntity
 import vn.personal.sochitieu.data.TransactionEntity
+import java.time.Instant
+import java.time.ZoneId
+import kotlin.math.abs
+import kotlin.math.ln
 
 /** Ai đã xếp danh mục cho giao dịch. Chỉ [MANUAL] được dùng để học, nên app không tự học theo chính nó. */
 enum class CategorySource {
@@ -19,6 +23,10 @@ object CategoryLearner {
     /** Số lần chọn giống nhau để được tự xếp; ít hơn thì chỉ gợi ý. */
     const val ENOUGH = 2
 
+    /** Số tiền gấp hoặc kém nhau tối đa 1,6 lần, và cách nhau tối đa 2 giờ thì coi là cùng hoàn cảnh. */
+    private val AMOUNT_GAP = ln(1.6)
+    private const val HOUR_GAP = 2.0
+
     /** @param suggestions danh mục nên hỏi trước nếu [categoryId] là null. */
     data class Guess(val categoryId: Long?, val source: CategorySource, val suggestions: List<Long>)
 
@@ -26,8 +34,8 @@ object CategoryLearner {
         Habits(history, rules, ownNames).guess(tx)
 
     /** Những lần người dùng đã chọn, đọc sẵn một lần để đoán cho nhiều giao dịch. */
-    class Habits(history: List<TransactionEntity>, private val rules: List<CategoryRuleEntity>, private val ownNames: List<String>) {
-        private class Pick(val tx: TransactionEntity, val key: String?)
+    class Habits(history: List<TransactionEntity>, private val rules: List<CategoryRuleEntity>, private val ownNames: List<String>, private val zone: ZoneId = ZoneId.systemDefault()) {
+        private data class Pick(val tx: TransactionEntity, val key: String?)
 
         private val picks = history.filter { it.categorySource == CategorySource.MANUAL && it.categoryId != null && it.billId == null }
             .sortedWith(compareByDescending<TransactionEntity> { it.occurredAt }.thenByDescending { it.id })
@@ -40,16 +48,35 @@ object CategoryLearner {
             val byContent = if (key == null) emptyMap() else count(others.filter { it.key == key }.map { it.tx })
             val rule = Categorizer.match(tx.content, rules)
             val suggestions = (ranked(byPayee) + ranked(byContent) + listOfNotNull(rule?.categoryId)).distinct()
+            val context = byContext(tx, others)
 
             // Người từng nhận tiền cho nhiều việc khác nhau (người nhà): luôn hỏi.
-            if (byPayee.size > 1) return Guess(null, CategorySource.NONE, suggestions)
+            if (byPayee.size > 1) return Guess(null, CategorySource.NONE, (suggestions + context).distinct())
             val learned = sure(byPayee) ?: sure(byContent)?.takeIf { byPayee.isEmpty() || it in byPayee }
             return when {
                 learned != null -> Guess(learned, CategorySource.LEARNED, suggestions)
                 rule != null && !corrected(rule, byPayee.keys + byContent.keys, others) -> Guess(rule.categoryId, CategorySource.KEYWORD, suggestions)
-                else -> Guess(null, CategorySource.NONE, (suggestions + listOfNotNull(rule?.let { lastPick(it, others) })).distinct())
+                else -> Guess(null, CategorySource.NONE, (suggestions + listOfNotNull(rule?.let { lastPick(it, others) }) + context).distinct())
             }
         }
+
+        /**
+         * Mục bạn hay chọn cho số tiền cỡ này vào giờ này, chỉ để xếp thứ tự gợi ý: nhiều loại chi trùng giờ và số tiền nên không đủ để tự xếp.
+         * Cần ít nhất [ENOUGH] lần; càng gần số tiền và giờ thì càng nặng.
+         */
+        private fun byContext(tx: TransactionEntity, others: List<Pick>): List<Long> {
+            if (tx.amount <= 0) return emptyList()
+            val hour = hourOf(tx.occurredAt)
+            val near = mutableMapOf<Long, MutableList<Double>>()
+            others.forEach { (pick) ->
+                val gap = abs(ln(pick.amount.coerceAtLeast(1).toDouble() / tx.amount)) / AMOUNT_GAP
+                val away = abs(hourOf(pick.occurredAt) - hour).let { minOf(it, 24 - it) } / HOUR_GAP
+                if (gap <= 1 && away <= 1) near.getOrPut(pick.categoryId!!) { mutableListOf() } += (1 - gap / 2) * (1 - away / 2)
+            }
+            return near.filterValues { it.size >= ENOUGH }.entries.sortedByDescending { it.value.sum() }.map { it.key }
+        }
+
+        private fun hourOf(at: Long) = Instant.ofEpochMilli(at).atZone(zone).let { it.hour + it.minute / 60.0 }
 
         /** Từ khóa vừa bị người dùng sửa sang mục khác thì hỏi lại, đến khi họ chọn đúng mục của từ khóa. */
         private fun corrected(rule: CategoryRuleEntity, same: Set<Long>, others: List<Pick>) =

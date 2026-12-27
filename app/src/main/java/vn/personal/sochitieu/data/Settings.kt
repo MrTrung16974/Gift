@@ -163,6 +163,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("spending_tags_added", false)
         set(v) = prefs.edit { putBoolean("spending_tags_added", v) }
 
+    /** Đã thêm một lần các từ khóa của Categorizer.MORE; người dùng xóa đi thì không thêm lại. */
+    var moreKeywordsAdded: Boolean
+        get() = prefs.getBoolean("more_keywords_added", false)
+        set(v) = prefs.edit { putBoolean("more_keywords_added", v) }
+
     /** Mặc định bật: đã đặt PIN và máy có vân tay thì hỏi vân tay ngay khi mở app. */
     var biometricEnabled: Boolean
         get() = prefs.getBoolean("biometric", true)

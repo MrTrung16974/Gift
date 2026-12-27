@@ -130,8 +130,10 @@ class Ledger(
             }
             seedPlan()
             if (!settings.spendingTagsAdded) addSpendingTags()
+            if (!settings.moreKeywordsAdded) Categorizer.missing(dao.categories(), dao.rules()).forEach { dao.insert(it) }
         }
         settings.spendingTagsAdded = true
+        settings.moreKeywordsAdded = true
     }
 
     /** Thêm các mục chi hay gặp vào nhóm Tiêu dùng; mục trùng tên người dùng đã có thì để nguyên. */
