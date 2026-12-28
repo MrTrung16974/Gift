@@ -125,7 +125,7 @@ class PeriodReportTest {
         )
         val r = PeriodReport.build(period(PeriodKind.MONTH), rows, categories, bills, today, ZONE, groups = groups)
         assertEquals(
-            listOf("Nhà" to 10_000_000L, "Khoản định kỳ khác" to 800_000L, "Thực phẩm" to 543_000L, "Giải trí cố định" to 80_000L, "Khác" to 3_300L, "Chưa xếp vào khoản nào" to 10_000L),
+            listOf("Nhà" to 10_000_000L, "Khoản định kỳ khác" to 800_000L, "Thực phẩm" to 543_000L, "Giải trí" to 80_000L, "Khác" to 3_300L, "Chưa xếp vào khoản nào" to 10_000L),
             r.planItems.map { it.name to it.amount },
         )
         assertEquals(listOf("Tiền nhà", "Tiền điện", "Ăn uống", "YouTube", "Phí chuyển khoản", "Hóa đơn"), r.planItems.flatMap { it.parts }.map { it.name })

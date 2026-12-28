@@ -91,6 +91,21 @@ class CategoryLearnerTest {
         assertEquals("danh mục đã xóa", emptyList<CategoryRuleEntity>(), Categorizer.missing(emptyList(), old))
     }
 
+    @Test fun movesSupermarketsOutOfShopping() {
+        val shopping = 3L
+        val categories = listOf(CategoryEntity(food, "Ăn uống"), CategoryEntity(shopping, "Mua sắm"))
+        val rules = listOf("SHOPEE" to shopping, "WINMART" to shopping, "SIEU THI" to shopping, "COOPMART" to food)
+            .mapIndexed { i, (word, id) -> CategoryRuleEntity(i + 1L, word, id) }
+        val moved = Categorizer.misplacedGroceries(categories, rules)
+        assertEquals("từ khóa bạn đã chuyển đi thì giữ", listOf("WINMART", "SIEU THI"), moved.map { it.keyword })
+        assertEquals("không còn mục Mua sắm", emptyList<CategoryRuleEntity>(), Categorizer.misplacedGroceries(categories.take(1), rules))
+        val txs = listOf(
+            pick(1, shopping, "WINMART Q1", source = CategorySource.KEYWORD), pick(2, shopping, "WINMART Q1"),
+            pick(3, shopping, "SHOPEE", source = CategorySource.KEYWORD), pick(4, food, "COOPMART", source = CategorySource.KEYWORD),
+        )
+        assertEquals("chỉ khoản tự xếp theo từ khóa siêu thị", listOf(1L), Categorizer.filedBy(moved, rules, txs).map { it.id })
+    }
+
     @Test fun findsSimilarOnesButKeepsWhatTheUserChose() {
         val chosen = pick(1, food, payee = "CO LAN")
         val all = listOf(

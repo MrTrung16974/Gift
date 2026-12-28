@@ -130,10 +130,28 @@ class Ledger(
             }
             seedPlan()
             if (!settings.spendingTagsAdded) addSpendingTags()
+            if (!settings.groceriesSplit) splitGroceries()
             if (!settings.moreKeywordsAdded) Categorizer.missing(dao.categories(), dao.rules()).forEach { dao.insert(it) }
         }
         settings.spendingTagsAdded = true
         settings.moreKeywordsAdded = true
+        settings.groceriesSplit = true
+    }
+
+    /** Sổ cũ: tách tiền đi chợ khỏi Mua sắm để tính vào Thực phẩm, và đổi tên nhóm Giải trí cố định. */
+    private suspend fun splitGroceries() {
+        val groups = dao.planGroups()
+        if (groups.none { it.name.foldVietnamese() == MonthPlan.FUN_GROUP.foldVietnamese() }) {
+            groups.find { it.name == MonthPlan.OLD_FUN_GROUP }?.let { dao.upsert(it.copy(name = MonthPlan.FUN_GROUP)) }
+        }
+        val categories = dao.categories()
+        val rules = dao.rules()
+        val id = categories.find { it.name.foldVietnamese() == Categorizer.GROCERIES.foldVietnamese() }?.id
+            ?: dao.insert(CategoryEntity(name = Categorizer.GROCERIES, planGroupId = MonthPlan.guessGroup(Categorizer.GROCERIES, groups)?.id))
+        val moved = Categorizer.misplacedGroceries(categories, rules)
+        if (moved.isEmpty()) return
+        Categorizer.filedBy(moved, rules, dao.transactions()).forEach { dao.update(it.copy(categoryId = id)) }
+        moved.forEach { dao.update(it.copy(categoryId = id)) }
     }
 
     /** Thêm các mục chi hay gặp vào nhóm Tiêu dùng; mục trùng tên người dùng đã có thì để nguyên. */

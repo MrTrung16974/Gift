@@ -83,6 +83,7 @@ interface AppDao {
     @Query("SELECT * FROM categories ORDER BY id") fun observeCategories(): Flow<List<CategoryEntity>>
     @Query("SELECT * FROM categories") suspend fun categories(): List<CategoryEntity>
     @Insert suspend fun insert(rule: CategoryRuleEntity)
+    @Update suspend fun update(rule: CategoryRuleEntity)
     @Delete suspend fun delete(rule: CategoryRuleEntity)
     @Query("SELECT * FROM category_rules ORDER BY categoryId, keyword") fun observeRules(): Flow<List<CategoryRuleEntity>>
     @Query("SELECT * FROM category_rules") suspend fun rules(): List<CategoryRuleEntity>

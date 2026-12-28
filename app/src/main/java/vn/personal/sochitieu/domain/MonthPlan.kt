@@ -294,7 +294,7 @@ data class MonthPlan(
             PlanGroupEntity(name = "Nhà", fixedAmount = 10_000_000),
             PlanGroupEntity(name = "Thực phẩm", percent = 9),
             PlanGroupEntity(name = "Đi lại", percent = 1),
-            PlanGroupEntity(name = "Giải trí cố định", percent = 3),
+            PlanGroupEntity(name = "Giải trí", percent = 3),
             PlanGroupEntity(name = "Tiết kiệm", percent = 21, isSavings = true),
             PlanGroupEntity(name = "Quỹ ngắn hạn", percent = 10),
             PlanGroupEntity(name = "Đầu tư", percent = 11),
@@ -303,6 +303,10 @@ data class MonthPlan(
             PlanGroupEntity(name = "Cho nợ"),
             PlanGroupEntity(name = "Trả nợ"),
         ).mapIndexed { i, g -> g.copy(position = i) }
+
+        /** Tên cũ của nhóm Giải trí; nhóm này có cả xem phim, karaoke nên không chỉ là khoản cố định. */
+        const val OLD_FUN_GROUP = "Giải trí cố định"
+        const val FUN_GROUP = "Giải trí"
 
         /** Danh mục cần có thêm để xếp được giao dịch vào các nhóm trên, kèm từ khóa tự nhận diện. */
         val EXTRA_CATEGORIES = listOf(
@@ -326,7 +330,7 @@ data class MonthPlan(
             "TIET KIEM" to listOf("TIET KIEM", "TICH KIEM"),
             "QUY NGAN HAN" to listOf("QUY"),
             "TIEU DUNG" to listOf("DIEN THOAI", "MUA SAM", "SUC KHOE", "TIEU DUNG"),
-            "GIAI TRI CO DINH" to listOf("GIAI TRI", "NETFLIX", "SPOTIFY", "YOUTUBE", "ICLOUD"),
+            "GIAI TRI" to listOf("GIAI TRI", "NETFLIX", "SPOTIFY", "YOUTUBE", "ICLOUD"),
             "DI LAI" to listOf("DI CHUYEN", "DI LAI", "XANG", "GUI XE"),
             "THUC PHAM" to listOf("AN UONG", "THUC PHAM", "TIEN AN", "DI CHO"),
             "NHA" to listOf("NHA", "THUE PHONG", "TIEN PHONG", "CHUNG CU", "DIEN", "NUOC", "INTERNET", "WIFI", "HOA DON"),

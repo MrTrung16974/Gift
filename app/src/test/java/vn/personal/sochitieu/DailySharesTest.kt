@@ -114,7 +114,7 @@ class DailySharesTest {
         fun id(name: String) = plan.single { it.name == name }.id
         val cats = listOf("Thực phẩm", "Đi lại", "Tiêu dùng", "Quỹ ngắn hạn", "Đầu tư").mapIndexed { i, n -> CategoryEntity(i + 1L, n, planGroupId = id(n)) }
         fun bill(id: Long, amount: Long, group: Long?) = MonthlyBillEntity(id, "b$id", amount, dueDay = 1, startMonth = january.toIndex(), planGroupId = group)
-        val bills = listOf(bill(1, 10_000_000, id("Nhà")), bill(2, 1_277_700, null), bill(3, 130_000, id("Giải trí cố định")))
+        val bills = listOf(bill(1, 10_000_000, id("Nhà")), bill(2, 1_277_700, null), bill(3, 130_000, id("Giải trí")))
         var next = 1L
         fun out(amount: Long, category: Long?, type: TxType = TxType.EXPENSE, time: String = "2026-12-24T20:00:00") = tx(next++, amount = amount, categoryId = category, type = type, time = at(time))
         fun rent(amount: Long, time: String) = out(amount, null, time = time).copy(billId = 1, billMonth = january.toIndex())

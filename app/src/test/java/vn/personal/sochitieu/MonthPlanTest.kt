@@ -37,7 +37,7 @@ class MonthPlanTest {
         val p = plan(listOf(income(29_400_000)))
         val percents = p.lines.associate { it.group.name to Math.round(p.percentOfIncome(it.planned)!! * 100).toInt() }
         assertEquals(
-            mapOf("Nhà" to 34, "Thực phẩm" to 9, "Đi lại" to 1, "Giải trí cố định" to 3, "Tiết kiệm" to 21, "Quỹ ngắn hạn" to 10,
+            mapOf("Nhà" to 34, "Thực phẩm" to 9, "Đi lại" to 1, "Giải trí" to 3, "Tiết kiệm" to 21, "Quỹ ngắn hạn" to 10,
                 "Đầu tư" to 11, "Tiêu dùng" to 10, "Khác" to 0, "Cho nợ" to 0, "Trả nợ" to 0),
             percents,
         )
@@ -75,7 +75,7 @@ class MonthPlanTest {
     @Test fun leftoverSubtractsFixedBillsSpendingAndSavingsOnce() {
         val rent = bill(1, 9_000_000, "Nhà")
         val gym = bill(2, 500_000, null)
-        val netflix = bill(3, 260_000, "Giải trí cố định")
+        val netflix = bill(3, 260_000, "Giải trí")
         val txs = listOf(
             income(30_000_000),
             tx(1, amount = 9_000_000, content = "nha").copy(billId = 1, billMonth = month.toIndex()),
@@ -92,7 +92,7 @@ class MonthPlanTest {
         assertEquals(1_000_000L, p.line("Thực phẩm").used)
         assertEquals(4_000_000L, p.line("Tiết kiệm").used)
         assertEquals(3_000L, p.line("Khác").used)
-        assertEquals(0L to 260_000L, p.line("Giải trí cố định").let { it.used to it.due })
+        assertEquals(0L to 260_000L, p.line("Giải trí").let { it.used to it.due })
         assertEquals(500_000L, p.unassigned)
         assertEquals(30_000_000L - 10_500_000 - 1_000_000 - 500_000 - 4_000_000 - 3_000 - 260_000, p.left)
     }
@@ -148,7 +148,7 @@ class MonthPlanTest {
 
     @Test fun yearlyBillCostsTheSameEveryMonth() {
         val m = month.toIndex()
-        for ((amount, group) in listOf(12_000_000L to null, 10_000_000L to "Giải trí cố định")) {
+        for ((amount, group) in listOf(12_000_000L to null, 10_000_000L to "Giải trí")) {
             val yearly = bill(1, amount, group).copy(startMonth = m - 11, everyMonths = 12, dueMonth = m)
             fun cost(of: YearMonth, vararg t: vn.personal.sochitieu.data.TransactionEntity): Long {
                 val rows = t.toList()
@@ -184,7 +184,8 @@ class MonthPlanTest {
         assertEquals("Cho nợ", guess("Cho vay bạn"))
         assertEquals("Trả nợ", guess("Trả góp xe"))
         assertEquals("Thực phẩm", guess("Ăn uống"))
-        assertEquals("Giải trí cố định", guess("Netflix"))
+        assertEquals("Thực phẩm", guess("Đi chợ, siêu thị"))
+        assertEquals("Giải trí", guess("Netflix"))
         assertNull(guess("Học phí"))
     }
 

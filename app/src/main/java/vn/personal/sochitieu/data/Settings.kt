@@ -168,6 +168,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("more_keywords_added", false)
         set(v) = prefs.edit { putBoolean("more_keywords_added", v) }
 
+    /** Đã tách một lần mục Đi chợ, siêu thị khỏi Mua sắm và đổi tên nhóm Giải trí; người dùng sửa lại thì giữ. */
+    var groceriesSplit: Boolean
+        get() = prefs.getBoolean("groceries_split", false)
+        set(v) = prefs.edit { putBoolean("groceries_split", v) }
+
     /** Mặc định bật: đã đặt PIN và máy có vân tay thì hỏi vân tay ngay khi mở app. */
     var biometricEnabled: Boolean
         get() = prefs.getBoolean("biometric", true)

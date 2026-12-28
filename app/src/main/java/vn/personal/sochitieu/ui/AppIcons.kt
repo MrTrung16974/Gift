@@ -815,6 +815,8 @@ fun categoryVisual(name: String?, palette: AppPalette, isBill: Boolean = false):
             CategoryVisual(AppIcons.Food, colors[1])
         folded.contains("DI CHUYEN") || folded.contains("DI LAI") || folded.contains("XE") || folded.contains("XANG") ->
             CategoryVisual(AppIcons.Transport, colors[0])
+        folded.contains("DI CHO") || folded.contains("SIEU THI") ->
+            CategoryVisual(AppIcons.ShoppingBag, colors[6])
         folded.contains("MUA SAM") || folded.contains("SHOP") || folded.contains("QUAN AO") || folded.contains("TIEU DUNG") ->
             CategoryVisual(AppIcons.ShoppingBag, colors[2])
         isBill || folded.contains("HOA DON") || folded.contains("DIEN") || folded.contains("NUOC") || folded.contains("INTERNET") ->
