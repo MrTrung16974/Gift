@@ -432,10 +432,10 @@ fun PlanCard(plan: MonthPlan, onPickIncome: () -> Unit, onOpen: (Long) -> Unit, 
             accent = visual.color,
             value = when {
                 line.planned == 0L -> money(line.used + line.due - line.fromExtra)
-                over -> "vượt ${money(-remaining)}"
-                savingsDone -> if (remaining < 0) "✓ vượt ${money(-remaining)}" else "✓ Đã đủ"
-                buildsUp -> "cần thêm ${money(line.remaining)}"
-                else -> "còn ${money(remaining)}"
+                over -> "Vượt ${money(-remaining)}"
+                savingsDone -> if (remaining < 0) "✓ Vượt ${money(-remaining)}" else "✓ Đã đủ"
+                buildsUp -> "Cần thêm ${money(line.remaining)}"
+                else -> "Còn ${money(remaining)}"
             },
             done = line.used + line.due - line.fromExtra,
             total = line.planned,
@@ -529,12 +529,12 @@ private fun PlanRow(
     else Modifier
         .padding(vertical = 5.dp)
         .clip(RoundedCornerShape(16.dp))
-        .background(palette.criticalContainer.copy(alpha = if (palette.isDark) 0.65f else 0.85f))
-        .border(1.5.dp, red, RoundedCornerShape(16.dp))
+        .background(palette.alarmSurface)
+        .border(1.dp, palette.alarmBorder, RoundedCornerShape(16.dp))
         .clickable(onClickLabel = "Xem giao dịch", onClick = onClick)
         .padding(12.dp)
 
-    Column(Modifier.fillMaxWidth().then(frame), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(Modifier.fillMaxWidth().then(frame), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -543,42 +543,42 @@ private fun PlanRow(
             IconSquircle(
                 icon = icon,
                 tint = if (warn) red else accent,
-                size = 34.dp,
-                iconSize = 16.dp,
+                size = 38.dp,
+                iconSize = 18.dp,
             )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Text(
                         name,
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.weight(1f),
                     )
                     if (alarm != null) {
                         StatusPill(alarm, Color.White, background = palette.alarmFill)
                     }
                 }
-                Text(
-                    detail,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                    color = if (warn) red.copy(alpha = 0.9f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                FitText(
+                    text = value,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = when {
+                        warn -> red
+                        positive -> palette.income
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
+                    minFontSizeSp = 10f,
                 )
             }
-            Text(
-                value,
-                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-                fontWeight = FontWeight.Bold,
-                color = when {
-                    warn -> red
-                    positive -> palette.income
-                    else -> MaterialTheme.colorScheme.onSurface
-                },
-            )
             Icon(
                 Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f), modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f), modifier = Modifier.size(18.dp),
             )
         }
 
@@ -599,6 +599,36 @@ private fun PlanRow(
                             .background(Brush.horizontalGradient(listOf(barColor.copy(alpha = 0.78f), barColor))),
                     )
                 }
+            }
+        }
+
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                detail,
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = if (warn) red.copy(alpha = 0.9f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (total > 0) {
+                val pct = ((done * 100L) / total).coerceAtLeast(0L)
+                Text(
+                    if (pct > 999L) "999%+" else "$pct%",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                    color = when {
+                        warn -> red
+                        positive -> palette.income
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
 
@@ -678,7 +708,7 @@ fun PlanEntriesSheet(
                     ) {
                         IconSquircle(headerVisual.icon, headerVisual.color, size = 42.dp, iconSize = 20.dp)
                         Column(Modifier.weight(1f)) {
-                            Text(name, style = MaterialTheme.typography.headlineSmall)
+                            Text(name, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Hint("Tháng ${plan.month.monthValue}/${plan.month.year} · chạm giao dịch để xem hoặc đổi mục")
                         }
                     }
@@ -687,45 +717,105 @@ fun PlanEntriesSheet(
                     if (line != null && line.planned > 0) {
                         val isAlarm = line.level != BudgetCalculator.NONE
                         val isOver = line.isShort && !line.buildsUp
+                        val isPositive = line.buildsUp && line.remaining <= 0
                         val accent = when {
                             isAlarm -> palette.alarm
                             isOver -> palette.critical
-                            line.buildsUp && line.remaining <= 0 -> palette.income
+                            isPositive -> palette.income
                             else -> headerVisual.color
                         }
                         val done = line.used + line.due
+                        val pctRaw = ((done * 100L) / line.planned).coerceAtLeast(0L)
+                        val pctLabel = if (pctRaw > 999L) "999%+" else "$pctRaw%"
+                        val statusBadge = when {
+                            isAlarm && line.remaining < 0 -> "ĐÃ VƯỢT $pctLabel"
+                            isAlarm && line.remaining == 0L -> "ĐÃ HẾT $pctLabel"
+                            isAlarm -> "SẮP HẾT $pctLabel"
+                            isOver -> "VƯỢT $pctLabel"
+                            isPositive -> "Đã đủ · $pctLabel"
+                            else -> pctLabel
+                        }
                         val frac by animateFloatAsState(
                             targetValue = (done.toFloat() / line.planned).coerceIn(0f, 1f),
                             animationSpec = tween(650, easing = FastOutSlowInEasing),
                             label = "entries_summary_bar",
                         )
                         GlassCard(
-                            containerColor = if (isAlarm) palette.criticalContainer.copy(alpha = if (palette.isDark) 0.55f else 0.78f) else palette.cardSurface,
-                            borderColor = if (isAlarm) palette.alarm else palette.cardBorder,
+                            containerColor = if (isAlarm) palette.alarmSurface else palette.cardSurface,
+                            borderColor = if (isAlarm) palette.alarmBorder else palette.cardBorder,
                             contentPadding = 14.dp,
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        "Tiến độ tháng ${plan.month.monthValue}",
+                                        Modifier.weight(1f),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    StatusPill(
+                                        text = statusBadge,
+                                        color = when {
+                                            isAlarm || isOver -> Color.White
+                                            isPositive -> palette.income
+                                            else -> accent
+                                        },
+                                        background = when {
+                                            isAlarm -> palette.alarmFill
+                                            isOver -> palette.critical
+                                            isPositive -> palette.incomeContainer
+                                            else -> accent.copy(alpha = if (palette.isDark) 0.2f else 0.13f)
+                                        },
+                                        icon = if (isPositive) AppIcons.Check else null,
+                                    )
+                                }
+
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Hint(if (line.isFixed) "Dự định" else "Được chia")
+                                        Text(
+                                            if (line.isFixed) "Dự định" else "Được chia",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                         AmountText(line.planned, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     }
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Hint(if (line.buildsUp) "Đã để dành" else "Đã dùng")
+                                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            if (line.buildsUp) "Đã để dành" else "Đã dùng",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                         AmountText(line.used, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     }
                                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Hint(if (line.remaining < 0) "Vượt" else if (!line.buildsUp) "Còn lại" else if (line.remaining == 0L) "Đã đủ" else "Cần thêm")
+                                        Text(
+                                            if (line.remaining < 0) "Vượt" else if (!line.buildsUp) "Còn lại" else if (line.remaining == 0L) "Đã đủ" else "Cần thêm",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isOver || isAlarm) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontWeight = if (isOver || isAlarm) FontWeight.SemiBold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                         AmountText(
                                             amount = kotlin.math.abs(line.remaining),
                                             style = MaterialTheme.typography.titleSmall,
-                                            color = if (isOver || isAlarm) accent else if (line.buildsUp && line.remaining <= 0) palette.income else MaterialTheme.colorScheme.onSurface,
+                                            color = if (isOver || isAlarm) accent else if (isPositive) palette.income else MaterialTheme.colorScheme.onSurface,
                                             fontWeight = FontWeight.Bold,
                                         )
                                     }
                                 }
+
                                 Box(
-                                    Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(999.dp)).background(palette.track),
+                                    Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(999.dp)).background(palette.track),
                                 ) {
                                     if (frac > 0f) {
                                         Box(
@@ -737,11 +827,36 @@ fun PlanEntriesSheet(
                                         )
                                     }
                                 }
+
+                                if (line.due > 0 || line.fromExtra > 0) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isAlarm) palette.cardSurface else MaterialTheme.colorScheme.surfaceContainerLow,
+                                    ) {
+                                        Column(
+                                            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            if (line.due > 0) {
+                                                Text(
+                                                    "Đang giữ ${displayVnd(line.due, hidden)} cho khoản định kỳ chưa đóng.",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            if (line.fromExtra > 0) {
+                                                Text(
+                                                    "Gồm ${displayVnd(line.fromExtra, hidden)} từ thưởng, thu khác · không trừ vào lương.",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
-                    }
-
-                    if (line != null && line.fromExtra > 0) {
+                    } else if (line != null && line.fromExtra > 0) {
                         Hint("Gồm ${displayVnd(line.fromExtra, hidden)} từ thưởng, thu khác: tính riêng, không trừ vào lương.")
                     }
 
@@ -799,7 +914,7 @@ fun PlanEntriesSheet(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Hint("${dateTimeText(tx.occurredAt)} · ${tx.bank.label}")
+                            Hint("${dateTimeText(tx.occurredAt)} · ${tx.bank.label}", maxLines = 1)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 StatusPill(
                                     text = reason,
@@ -845,7 +960,7 @@ fun PlanEntriesSheet(
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 AmountText(amount, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                 Text(tx.content.ifBlank { "Không có nội dung" }, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Hint("${dateTimeText(tx.occurredAt)} · ${tx.bank.label}")
+                                Hint("${dateTimeText(tx.occurredAt)} · ${tx.bank.label}", maxLines = 1)
                             }
                             StatusPill(
                                 text = "Chuyển vào đây",
@@ -894,9 +1009,21 @@ private fun EntriesHeader(title: String, count: Int, total: Long) = Row(
     horizontalArrangement = Arrangement.spacedBy(8.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
-    Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-    StatusPill("$count", MaterialTheme.colorScheme.primary)
-    Spacer(Modifier.weight(1f))
+    Row(
+        Modifier.weight(1f),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            title,
+            Modifier.weight(1f, fill = false),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        StatusPill("$count", MaterialTheme.colorScheme.primary)
+    }
     AmountText(kotlin.math.abs(total), prefix = if (total < 0) "−" else "", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 }
 

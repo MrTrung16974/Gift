@@ -21,15 +21,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -51,6 +55,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import vn.personal.sochitieu.data.TransactionEntity
@@ -147,7 +152,11 @@ fun SplitCard(tx: TransactionEntity, all: List<TransactionEntity>) = GlassCard {
             onClick = { editingShares = true },
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             shape = RoundedCornerShape(12.dp),
-        ) { Text(if (uneven) "Sửa số của từng người" else "Mỗi người một số khác nhau", maxLines = 1) }
+        ) {
+            Icon(if (uneven) AppIcons.EditPen else AppIcons.Users, null, Modifier.size(15.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (uneven) "Sửa số của từng người" else "Mỗi người một số khác nhau", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 
     if (active) {
@@ -167,9 +176,29 @@ fun SplitCard(tx: TransactionEntity, all: List<TransactionEntity>) = GlassCard {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (uneven) {
                     shares.forEachIndexed { i, amount ->
-                        MoneyLine("Người ${i + 2}" + if (paid[i]) " · ✓ đã trả" else "", amount, valueColor = if (paid[i]) palette.income else Color.Unspecified)
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 1.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Người ${i + 2}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            StatusPill(
+                                text = if (paid[i]) "Đã trả" else "Chờ trả",
+                                color = if (paid[i]) palette.income else palette.warning,
+                                background = if (paid[i]) palette.incomeContainer else palette.warningContainer,
+                                icon = if (paid[i]) AppIcons.Check else null,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            AmountText(
+                                amount = amount,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (paid[i]) palette.income else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold,
+                                respectPrivacy = false,
+                            )
+                        }
                     }
-                    MoneyLine("Phần của bạn", tx.amount - tx.owed)
+                    MoneyLine("Phần của bạn", (tx.amount - tx.owed).coerceAtLeast(0))
                     HorizontalDivider(color = palette.subtleDivider)
                 } else if (shares.isNotEmpty()) {
                     Row(
@@ -494,14 +523,26 @@ fun PlanIncomeSheet(all: List<TransactionEntity>, range: TimeRange, onClose: () 
 
 @Composable
 private fun MoneyLine(label: String, amount: Long, bold: Boolean = false, valueColor: Color = Color.Unspecified) =
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         val weight = if (bold) FontWeight.Bold else FontWeight.Normal
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = weight)
         Text(
-            formatVnd(amount),
-            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+            label,
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = weight,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        AmountText(
+            amount = amount,
+            style = MaterialTheme.typography.bodyMedium,
             color = valueColor,
             fontWeight = if (bold || valueColor != Color.Unspecified) FontWeight.SemiBold else weight,
+            respectPrivacy = false,
         )
     }
 
@@ -595,12 +636,19 @@ private fun SharesSheet(tx: TransactionEntity, onClose: () -> Unit, onSave: (Lis
         mutableStateOf(Splits.sharesOf(tx).ifEmpty { List((tx.people - 1).coerceAtLeast(1)) { 0L } }.map { if (it > 0) it.toString() else "" })
     }
     val amounts = digits.map { it.toLongOrNull() ?: 0 }
-    val mine = tx.amount - amounts.sum()
+    val othersSum = amounts.sum()
+    val mine = tx.amount - othersSum
+    val isOver = mine < 0
     val problem = when {
-        mine < 0 -> "Tổng đang vượt khoản chi ${formatVnd(-mine)}."
+        isOver -> "Tổng đang vượt khoản chi ${formatVnd(-mine)}."
         amounts.any { it <= 0 } -> "Nhập số tiền cho từng người, hoặc bỏ người không phải trả."
         else -> null
     }
+    val othersRatio by animateFloatAsState(
+        targetValue = if (tx.amount > 0) (othersSum.toFloat() / tx.amount).coerceIn(0f, 1f) else 0f,
+        animationSpec = tween(450, easing = FastOutSlowInEasing),
+        label = "shares_ratio",
+    )
 
     ModalBottomSheet(
         onDismissRequest = onClose,
@@ -613,42 +661,179 @@ private fun SharesSheet(tx: TransactionEntity, onClose: () -> Unit, onSave: (Lis
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .imePadding()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column {
-                Text("Chia ${formatVnd(tx.amount)} cho ${digits.size + 1} người", style = MaterialTheme.typography.headlineSmall)
-                Hint("Nhập số từng người phải trả bạn, app tự tính phần của bạn.")
-            }
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, palette.cardBorder),
+            Column(
+                Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(Modifier.fillMaxWidth().padding(14.dp)) {
-                    MoneyLine("Phần của bạn", mine.coerceAtLeast(0), bold = true, valueColor = if (mine < 0) MaterialTheme.colorScheme.error else Color.Unspecified)
-                    // Để ở đây vì bàn phím che phần dưới của bảng.
-                    if (problem != null) Hint(problem)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconSquircle(AppIcons.Users, MaterialTheme.colorScheme.primary, size = 42.dp, iconSize = 20.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Chia ${formatVnd(tx.amount)}", style = MaterialTheme.typography.headlineSmall)
+                        Hint("${digits.size + 1} người · nhập phần của từng người, app tự tính phần bạn")
+                    }
                 }
-            }
-            digits.forEachIndexed { i, value ->
-                Column {
-                    MoneyInputField("Người ${i + 2}", value, { next -> digits = digits.mapIndexed { j, old -> if (j == i) next else old } }, presets = emptyList())
-                    if (digits.size > 1) TextButton(
-                        onClick = { digits = digits.filterIndexed { j, _ -> j != i } },
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                    ) { Text("Bỏ người này", color = MaterialTheme.colorScheme.error) }
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isOver) palette.criticalContainer.copy(alpha = if (palette.isDark) 0.55f else 0.78f)
+                    else MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, if (isOver) palette.critical else palette.cardBorder),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    if (isOver) "Đang vượt tổng khoản chi" else "Phần của bạn",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isOver) palette.critical else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                AmountText(
+                                    amount = kotlin.math.abs(mine),
+                                    prefix = if (isOver) "−" else "",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = if (isOver) palette.critical else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    respectPrivacy = false,
+                                )
+                            }
+                            StatusPill(
+                                text = "Chia đều",
+                                color = MaterialTheme.colorScheme.primary,
+                                onClick = {
+                                    val even = Splits.share(tx.amount, digits.size + 1)
+                                    digits = List(digits.size) { if (even > 0) even.toString() else "" }
+                                },
+                            )
+                        }
+
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(7.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(palette.track),
+                        ) {
+                            if (othersRatio > 0f) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth(othersRatio.coerceAtLeast(0.03f))
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (isOver) palette.critical else MaterialTheme.colorScheme.primary),
+                                )
+                            }
+                        }
+
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(
+                                "Mọi người trả: ${formatVnd(othersSum)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                "Tổng: ${formatVnd(tx.amount)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        // Để cảnh báo ở trên vì bàn phím che phần dưới của bảng.
+                        if (problem != null) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (isOver) {
+                                    Icon(AppIcons.AlertTriangle, null, tint = palette.critical, modifier = Modifier.size(15.dp))
+                                }
+                                Text(
+                                    problem,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isOver) palette.critical else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (isOver) FontWeight.Medium else FontWeight.Normal,
+                                )
+                            }
+                        }
+                    }
                 }
+
+                digits.forEachIndexed { i, value ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = palette.cardSurface,
+                        border = BorderStroke(1.dp, palette.cardBorder),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        "${i + 2}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                Text(
+                                    "Người ${i + 2}",
+                                    Modifier.weight(1f),
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                if (digits.size > 1) {
+                                    IconButton({ digits = digits.filterIndexed { j, _ -> j != i } }, Modifier.size(34.dp)) {
+                                        Icon(AppIcons.Trash, "Bỏ người này", Modifier.size(17.dp), tint = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
+                            MoneyInputField(
+                                label = "Số tiền cần trả",
+                                digits = value,
+                                onDigitsChange = { next -> digits = digits.mapIndexed { j, old -> if (j == i) next else old } },
+                                presets = emptyList(),
+                            )
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = { digits = digits + "" },
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Thêm người")
+                }
+                Spacer(Modifier.height(4.dp))
             }
-            TextButton({ digits = digits + "" }) { Text("+ Thêm người") }
+
+            HorizontalDivider(color = palette.subtleDivider)
             Button(
                 onClick = { onSave(amounts) },
                 enabled = problem == null,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(52.dp),
                 shape = RoundedCornerShape(16.dp),
             ) { Text("Lưu cách chia", style = MaterialTheme.typography.titleMedium) }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
         }
     }
 }

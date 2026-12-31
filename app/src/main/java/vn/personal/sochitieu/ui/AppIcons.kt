@@ -796,6 +796,56 @@ object AppIcons {
             }
         }
     }
+
+    /** Biểu tượng xe đẩy siêu thị cho mục Đi chợ, siêu thị. */
+    val ShoppingCart: ImageVector by lazy {
+        strokeIcon("ShoppingCart") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(3f, 5f)
+                horizontalLineTo(5.6f)
+                lineTo(7.8f, 14.5f)
+                curveTo(8f, 15.4f, 8.8f, 16f, 9.7f, 16f)
+                horizontalLineTo(17.8f)
+                curveTo(18.7f, 16f, 19.5f, 15.4f, 19.7f, 14.5f)
+                lineTo(21f, 8.5f)
+                horizontalLineTo(6.5f)
+            }
+            path(fill = stroke) {
+                moveTo(10.5f, 19.5f)
+                arcTo(1.3f, 1.3f, 0f, true, true, 7.9f, 19.5f)
+                arcTo(1.3f, 1.3f, 0f, true, true, 10.5f, 19.5f)
+                moveTo(18.5f, 19.5f)
+                arcTo(1.3f, 1.3f, 0f, true, true, 15.9f, 19.5f)
+                arcTo(1.3f, 1.3f, 0f, true, true, 18.5f, 19.5f)
+            }
+        }
+    }
+
+    /** Biểu tượng dấu tích gọn gàng. */
+    val Check: ImageVector by lazy {
+        strokeIcon("Check") {
+            path(stroke = stroke, strokeLineWidth = 2.2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(5f, 12.5f)
+                lineTo(9.8f, 17.3f)
+                lineTo(19f, 7.5f)
+            }
+        }
+    }
+
+    /** Biểu tượng hoàn tác. */
+    val Undo: ImageVector by lazy {
+        strokeIcon("Undo") {
+            path(stroke = stroke, strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(8f, 8f)
+                lineTo(4f, 12f)
+                lineTo(8f, 16f)
+                moveTo(4.5f, 12f)
+                horizontalLineTo(14.5f)
+                curveTo(17.5f, 12f, 20f, 14.2f, 20f, 17f)
+                curveTo(20f, 18.2f, 19.5f, 19.3f, 18.6f, 20f)
+            }
+        }
+    }
 }
 
 data class CategoryVisual(val icon: ImageVector, val color: Color)
@@ -816,7 +866,7 @@ fun categoryVisual(name: String?, palette: AppPalette, isBill: Boolean = false):
         folded.contains("DI CHUYEN") || folded.contains("DI LAI") || folded.contains("XE") || folded.contains("XANG") ->
             CategoryVisual(AppIcons.Transport, colors[0])
         folded.contains("DI CHO") || folded.contains("SIEU THI") ->
-            CategoryVisual(AppIcons.ShoppingBag, colors[6])
+            CategoryVisual(AppIcons.ShoppingCart, colors[6])
         folded.contains("MUA SAM") || folded.contains("SHOP") || folded.contains("QUAN AO") || folded.contains("TIEU DUNG") ->
             CategoryVisual(AppIcons.ShoppingBag, colors[2])
         isBill || folded.contains("HOA DON") || folded.contains("DIEN") || folded.contains("NUOC") || folded.contains("INTERNET") ->

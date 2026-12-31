@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -1034,10 +1035,10 @@ private fun SpendSection(report: PeriodReport, categories: List<CategoryEntity>,
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         // Biểu đồ Donut ở giữa (chạm trực tiếp vào lát biểu đồ để chọn mục, chạm tâm để bỏ chọn)
-        Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().height(216.dp), contentAlignment = Alignment.Center) {
             Canvas(
                 Modifier
-                    .size(186.dp)
+                    .size(206.dp)
                     .pointerInput(items, total) {
                         detectTapGestures { offset ->
                             val cx = size.width / 2f
@@ -1063,8 +1064,12 @@ private fun SpendSection(report: PeriodReport, categories: List<CategoryEntity>,
                         }
                     },
             ) {
-                val baseStroke = 24.dp.toPx()
-                val activeStroke = 30.dp.toPx()
+                val baseStroke = 23.dp.toPx()
+                val activeStroke = 29.dp.toPx()
+                val inset = activeStroke / 2f + 2.dp.toPx()
+                val diameter = size.minDimension - inset * 2f
+                val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
+                val arcSize = Size(diameter, diameter)
                 var startAngle = -90f
                 val gap = if (items.size > 1) 2.5f else 0f
                 items.forEachIndexed { idx, slice ->
@@ -1072,10 +1077,12 @@ private fun SpendSection(report: PeriodReport, categories: List<CategoryEntity>,
                     val sweep = (rawSweep - gap).coerceAtLeast(1f)
                     val isSelected = idx == selectedIdx
                     drawArc(
-                        color = visuals[idx].color.copy(alpha = if (selectedIdx == -1 || isSelected) 1f else 0.32f),
+                        color = visuals[idx].color.copy(alpha = if (selectedIdx == -1 || isSelected) 1f else 0.30f),
                         startAngle = startAngle,
                         sweepAngle = sweep,
                         useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
                         style = Stroke(width = if (isSelected) activeStroke else baseStroke, cap = StrokeCap.Butt),
                     )
                     startAngle += rawSweep
@@ -1083,24 +1090,52 @@ private fun SpendSection(report: PeriodReport, categories: List<CategoryEntity>,
             }
 
             val focused = items.getOrNull(selectedIdx)
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 36.dp)) {
+            val focusedColor = visuals.getOrNull(selectedIdx)?.color
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.width(120.dp),
+            ) {
                 Text(
                     focused?.name ?: "Tổng chi",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(2.dp))
-                Text(
+                FitText(
                     text = if (hidden) "••••" else formatVndCompact(focused?.amount ?: total),
-                    style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    minFontSizeSp = 12f,
                 )
                 if (focused != null) {
                     val pct = (focused.amount * 100 / total).toInt()
-                    Text("$pct%", style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (focusedColor != null) {
+                            Box(Modifier.size(7.dp).clip(CircleShape).background(focusedColor))
+                        }
+                        Text(
+                            if (pct == 0) "<1% tổng chi" else "$pct% tổng chi",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = focusedColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                } else {
+                    Text(
+                        "${items.size} mục",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
                 }
             }
         }
@@ -1161,22 +1196,29 @@ private fun SpendSection(report: PeriodReport, categories: List<CategoryEntity>,
                             exit = fadeOut() + shrinkVertically(),
                         ) {
                             if (item.parts.isEmpty()) SpendDetails(item, categories, onOpen, onCategory)
-                            else Column {
+                            else Column(Modifier.padding(top = 2.dp)) {
                                 item.parts.forEach { part ->
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = visual.color.copy(alpha = if (palette.isDark) 0.16f else 0.10f),
                                     ) {
-                                        Text(
-                                            part.name,
-                                            Modifier.weight(1f),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = visual.color,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        AmountText(part.amount, style = MaterialTheme.typography.labelLarge, color = visual.color, fontWeight = FontWeight.Bold)
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                part.name,
+                                                Modifier.weight(1f),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = visual.color,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            AmountText(part.amount, style = MaterialTheme.typography.labelLarge, color = visual.color, fontWeight = FontWeight.Bold)
+                                        }
                                     }
                                     SpendDetails(part, categories, onOpen, onCategory)
                                 }
@@ -1309,42 +1351,54 @@ private fun FlowChart(days: List<Bucket>, hidden: Boolean, initial: Int?) {
             }
             HorizontalDivider(color = palette.subtleDivider)
             days.forEach { d ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(d.title, Modifier.weight(1.4f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                    Text(
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(d.title, Modifier.weight(1.4f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    FitText(
                         displayVnd(d.income, hidden),
                         Modifier.weight(2f),
                         textAlign = TextAlign.End,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        style = MaterialTheme.typography.bodyMedium,
                         color = if (d.income > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        minFontSizeSp = 9f,
                     )
-                    Text(
+                    FitText(
                         displayVnd(d.expense, hidden),
                         Modifier.weight(2f),
                         textAlign = TextAlign.End,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        style = MaterialTheme.typography.bodyMedium,
                         color = if (d.expense > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        minFontSizeSp = 9f,
                     )
                 }
             }
             HorizontalDivider(color = palette.subtleDivider)
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Tổng cộng", Modifier.weight(1.4f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Text(
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Tổng cộng", Modifier.weight(1.4f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                FitText(
                     displayVnd(sumIncome, hidden),
                     Modifier.weight(2f),
                     textAlign = TextAlign.End,
-                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                    style = MaterialTheme.typography.titleSmall,
                     color = palette.income,
                     fontWeight = FontWeight.Bold,
+                    minFontSizeSp = 9f,
                 )
-                Text(
+                FitText(
                     displayVnd(sumExpense, hidden),
                     Modifier.weight(2f),
                     textAlign = TextAlign.End,
-                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                    style = MaterialTheme.typography.titleSmall,
                     color = palette.expense,
                     fontWeight = FontWeight.Bold,
+                    minFontSizeSp = 9f,
                 )
             }
         }
@@ -1434,7 +1488,7 @@ private fun FlowChart(days: List<Bucket>, hidden: Boolean, initial: Int?) {
 
     Spacer(Modifier.height(6.dp))
     // Nhiều cột thì chỉ ghi nhãn cách quãng để chữ không đè nhau.
-    val every = if (days.size <= 12) 1 else (days.size + 7) / 8
+    val every = if (days.size <= 10) 1 else (days.size + 6) / 7
     Row(Modifier.fillMaxWidth()) {
         days.chunked(every).forEachIndexed { i, group ->
             val active = every == 1 && i == selected
@@ -1447,6 +1501,7 @@ private fun FlowChart(days: List<Bucket>, hidden: Boolean, initial: Int?) {
                 fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                 maxLines = 1,
                 softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

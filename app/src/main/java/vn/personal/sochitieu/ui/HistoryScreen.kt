@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -433,33 +434,37 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
                         ) {
                             if (totalReviewCount > 0) {
                                 StatusPill(
-                                    text = "⚡ $totalReviewCount giao dịch cần xem lại",
+                                    text = "$totalReviewCount giao dịch cần xem lại",
                                     color = palette.warning,
                                     background = palette.warningContainer,
+                                    icon = AppIcons.AlertTriangle,
                                     onClick = { filter = Filter.REVIEW },
                                 )
                             }
                             if (openCount > 0) {
                                 StatusPill(
-                                    text = "🏷 $openCount khoản chưa phân loại",
+                                    text = "$openCount khoản chưa phân loại",
                                     color = MaterialTheme.colorScheme.primary,
                                     background = MaterialTheme.colorScheme.primaryContainer,
+                                    icon = AppIcons.Tag,
                                     onClick = { sorting = true },
                                 )
                             }
                             if (waiting > 0) {
                                 StatusPill(
-                                    text = "👥 Chờ trả lại ${displayVnd(waiting, LocalHideAmounts.current)}",
+                                    text = "Chờ trả lại ${displayVnd(waiting, LocalHideAmounts.current)}",
                                     color = MaterialTheme.colorScheme.primary,
                                     background = MaterialTheme.colorScheme.primaryContainer,
+                                    icon = AppIcons.Users,
                                     onClick = { filter = Filter.WAITING },
                                 )
                             }
                             if (attentionBills.isNotEmpty()) {
                                 StatusPill(
-                                    text = "📅 ${attentionBills.size} khoản định kỳ cần chú ý",
+                                    text = "${attentionBills.size} khoản định kỳ cần chú ý",
                                     color = palette.critical,
                                     background = palette.criticalContainer,
+                                    icon = AppIcons.CalendarCheck,
                                     onClick = onOpenBills,
                                 )
                             }
@@ -1394,6 +1399,7 @@ internal fun TransactionDetailSheet(
                             StyledFilterChip(
                                 selected = cat?.id == tx.categoryId,
                                 label = cat?.name ?: "Chưa phân loại",
+                                leadingDotColor = cat?.let { categoryVisual(it.name, palette, it.isBill).color },
                                 onClick = { picked = cat?.id; scope.launch { c.ledger.setCategory(tx.id, cat?.id) } },
                             )
                         }
@@ -1659,17 +1665,63 @@ internal fun TransactionEditorSheet(
                 ),
             )
 
-            if (recent.isNotEmpty() && direction == Direction.OUT && content.isBlank() && amount.isEmpty()) {
-                val hidden = LocalHideAmounts.current
+            AnimatedVisibility(
+                visible = recent.isNotEmpty() && direction == Direction.OUT && content.isBlank() && amount.isEmpty(),
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                val categoryMap = remember(categories) { categories.associateBy { it.id } }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Ghi lại khoản hay dùng", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Choices<TransactionEntity?>(recent, null, { "${it!!.content.trim()} · ${displayVnd(it.amount, hidden)}" }) { old ->
-                        if (old != null) {
-                            amount = old.amount.toString()
-                            content = old.content.trim()
-                            bank = old.bank
-                            // Mục do app tự xếp thì để app đoán lại, không coi như bạn vừa chọn.
-                            categoryId = old.categoryId.takeIf { old.categorySource == CategorySource.MANUAL }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(AppIcons.Sparkles, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                        Text("Ghi lại khoản hay dùng", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        recent.forEach { old ->
+                            val cat = old.categoryId?.let(categoryMap::get)
+                            val dotColor = categoryVisual(cat?.name, palette, cat?.isBill == true).color
+                            Surface(
+                                onClick = {
+                                    amount = old.amount.toString()
+                                    content = old.content.trim()
+                                    bank = old.bank
+                                    // Mục do app tự xếp thì để app đoán lại, không coi như bạn vừa chọn.
+                                    categoryId = old.categoryId.takeIf { old.categorySource == CategorySource.MANUAL }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = palette.cardSurface,
+                                border = BorderStroke(1.dp, palette.cardBorder),
+                                modifier = Modifier.widthIn(max = 196.dp),
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+                                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Text(
+                                            old.content.trim(),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        AmountText(
+                                            amount = old.amount,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1681,21 +1733,39 @@ internal fun TransactionEditorSheet(
                 val selected = categoryId ?: auto
                 val visible = if (allCategories || order.size <= QUICK_CATEGORIES + 1) order else (order.take(QUICK_CATEGORIES) + listOfNotNull(selected)).distinct()
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Danh mục", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Danh mục", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (!isEdit) {
+                            when {
+                                categoryId != null -> StatusPill("Đã chọn", palette.income, background = palette.incomeContainer, icon = AppIcons.Check)
+                                auto != null -> StatusPill("Tự gợi ý", MaterialTheme.colorScheme.primary, icon = AppIcons.Sparkles)
+                            }
+                        }
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         if (isEdit) StyledFilterChip(selected = categoryId == null, label = "Chưa phân loại", onClick = { categoryId = null })
                         visible.mapNotNull(names::get).forEach { cat ->
+                            val visual = categoryVisual(cat.name, palette, cat.isBill)
                             // Chạm lại mục đã chọn là bỏ chọn, quay về để app đoán.
-                            StyledFilterChip(selected = cat.id == selected, label = cat.name, onClick = { categoryId = if (!isEdit && cat.id == categoryId) null else cat.id })
+                            StyledFilterChip(
+                                selected = cat.id == selected,
+                                label = cat.name,
+                                leadingDotColor = visual.color,
+                                onClick = { categoryId = if (!isEdit && cat.id == categoryId) null else cat.id },
+                            )
                         }
                         if (visible.size < order.size) StyledFilterChip(selected = false, label = "Mục khác…", onClick = { allCategories = true })
                     }
                     if (!isEdit) Hint(
                         when {
-                            categoryId != null -> "Bạn chọn mục này."
+                            categoryId != null -> "Bạn chọn mục này · chạm lại để về tự gợi ý."
                             auto != null && guess?.source == CategorySource.LEARNED -> "App tự chọn vì giống những lần trước. Chạm mục khác nếu chưa đúng."
                             auto != null -> "App tự chọn theo từ khóa. Chạm mục khác nếu chưa đúng."
                             else -> "Gõ nội dung để app tự chọn, hoặc chạm một mục."
@@ -1738,6 +1808,7 @@ internal fun TransactionEditorSheet(
             Spacer(Modifier.height(4.dp))
         }
 
+            HorizontalDivider(color = palette.subtleDivider)
             val parsedAmount = amount.toLongOrNull() ?: 0L
             Button(
                 onClick = {
@@ -1751,7 +1822,7 @@ internal fun TransactionEditorSheet(
                     }
                 },
                 enabled = isTransfer || parsedAmount > 0,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(52.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(52.dp),
                 shape = RoundedCornerShape(16.dp),
             ) {
                 Text(if (isEdit) "Lưu thay đổi" else "Lưu giao dịch", style = MaterialTheme.typography.titleMedium)

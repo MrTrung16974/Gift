@@ -88,7 +88,7 @@ class AlertManager(private val context: Context, private val dao: AppDao, privat
             if (item.limit > 0) " (${item.spent * 100 / item.limit}%)" else ""
         val text = (if (left > 0) "Chỉ còn ${formatVnd(left)}. " else if (left < 0) "Vượt ${formatVnd(-left)}. " else "") + used
         val notification = Notifications.builder(context, Notifications.ALERTS, title, text, "Mở ứng dụng để xem chi tiết")
-            .setColor(0xFFE00000.toInt())
+            .setColor(0xFFD12B38.toInt())
             .setSilent(silent)
             .build()
         return Notifications.post(context, idOf(item.key), notification)

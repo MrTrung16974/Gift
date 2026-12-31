@@ -52,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
@@ -201,12 +202,50 @@ fun AmountText(
     Text(
         text = text,
         // Số dài thì thu nhỏ cho vừa chỗ: cắt bớt chữ số là hiện sai số tiền.
-        autoSize = if (text.length > 8 && style.fontSize.isSp) TextAutoSize.StepBased(minFontSize = minOf(7f, style.fontSize.value).sp, maxFontSize = style.fontSize, stepSize = 0.5.sp) else null,
+        autoSize = if (maxLines == 1 && text.length > 6 && style.fontSize.isSp) {
+            TextAutoSize.StepBased(
+                minFontSize = minOf(7f, style.fontSize.value).sp,
+                maxFontSize = style.fontSize,
+                stepSize = 0.5.sp,
+            )
+        } else null,
         modifier = modifier,
         style = style.copy(fontFeatureSettings = "tnum"),
         color = color,
         fontWeight = fontWeight,
         maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** Chữ một dòng tự thu nhỏ khi không gian hẹp để không bị tràn hoặc cắt mất số liệu. */
+@Composable
+fun FitText(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.titleSmall,
+    color: Color = Color.Unspecified,
+    fontWeight: FontWeight? = null,
+    textAlign: TextAlign? = null,
+    minFontSizeSp: Float = 8f,
+    tabular: Boolean = true,
+) {
+    val finalStyle = if (tabular) style.copy(fontFeatureSettings = "tnum") else style
+    Text(
+        text = text,
+        autoSize = if (style.fontSize.isSp) {
+            TextAutoSize.StepBased(
+                minFontSize = minOf(minFontSizeSp, style.fontSize.value).sp,
+                maxFontSize = style.fontSize,
+                stepSize = 0.5.sp,
+            )
+        } else null,
+        modifier = modifier,
+        style = finalStyle,
+        color = color,
+        fontWeight = fontWeight,
+        textAlign = textAlign,
+        maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
 }
@@ -223,12 +262,14 @@ fun GlassCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shadow = if (LocalPalette.current.isDark) 0.dp else 1.5.dp
+    // Nền trong suốt thì bóng đổ lộ qua thành mảng bẩn, nên trộn sẵn thành màu đặc.
+    val solidColor = containerColor.compositeOver(LocalPalette.current.cardSurface)
     if (onClick != null) {
         Surface(
             onClick = onClick,
             modifier = modifier.fillMaxWidth(),
             shape = shape,
-            color = containerColor,
+            color = solidColor,
             border = BorderStroke(1.dp, borderColor),
             shadowElevation = shadow,
         ) {
@@ -238,7 +279,7 @@ fun GlassCard(
         Surface(
             modifier = modifier.fillMaxWidth(),
             shape = shape,
-            color = containerColor,
+            color = solidColor,
             border = BorderStroke(1.dp, borderColor),
             shadowElevation = shadow,
         ) {
@@ -354,6 +395,7 @@ fun StatusPill(
     color: Color,
     modifier: Modifier = Modifier,
     background: Color = color.copy(alpha = if (LocalPalette.current.isDark) 0.20f else 0.13f),
+    icon: ImageVector? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(999.dp)
@@ -365,14 +407,23 @@ fun StatusPill(
             .padding(horizontal = 10.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.labelMedium,
-            color = color,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (icon != null) {
+                Icon(icon, null, tint = color, modifier = Modifier.size(13.dp))
+            }
+            Text(
+                text,
+                style = MaterialTheme.typography.labelMedium,
+                color = color,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -411,12 +462,23 @@ fun StyledFilterChip(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    leadingDotColor: Color? = null,
 ) {
     FilterChip(
         selected = selected,
         onClick = onClick,
         modifier = modifier,
         shape = RoundedCornerShape(14.dp),
+        leadingIcon = if (leadingDotColor != null) {
+            {
+                Box(
+                    Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) MaterialTheme.colorScheme.onPrimary else leadingDotColor),
+                )
+            }
+        } else null,
         label = {
             Text(
                 label,

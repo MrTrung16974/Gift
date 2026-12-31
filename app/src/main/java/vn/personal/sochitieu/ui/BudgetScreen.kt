@@ -70,6 +70,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -778,12 +779,17 @@ private fun BudgetRingGauge(
                 cap = StrokeCap.Round,
             )
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                formatPercent(percent),
-                style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.width(64.dp),
+        ) {
+            FitText(
+                text = formatPercent(percent),
+                style = MaterialTheme.typography.titleLarge,
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                minFontSizeSp = 10f,
             )
             Text(
                 when (level) {
@@ -793,6 +799,7 @@ private fun BudgetRingGauge(
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White.copy(alpha = 0.8f),
+                maxLines = 1,
             )
         }
     }
@@ -919,18 +926,18 @@ private fun BudgetCard(
     )
 
     GlassCard(
-        containerColor = if (isAlarm) palette.criticalContainer.copy(alpha = if (palette.isDark) 0.52f else 0.72f) else palette.cardSurface,
-        borderColor = if (isAlarm) palette.alarm else palette.cardBorder,
+        containerColor = if (isAlarm) palette.alarmSurface else palette.cardSurface,
+        borderColor = if (isAlarm) palette.alarmBorder else palette.cardBorder,
         onClick = onOpenDetail,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
             // 1. Biểu tượng + tên + chu kỳ + trạng thái %
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconSquircle(visual.icon, if (isAlarm) palette.alarm else visual.color, size = 42.dp, iconSize = 20.dp)
+                IconSquircle(visual.icon, if (isAlarm) palette.alarm else visual.color, size = 40.dp, iconSize = 19.dp)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         title,
@@ -947,30 +954,35 @@ private fun BudgetCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                StatusPill(
-                    text = when {
-                        snapshot.level == BudgetCalculator.EXCEEDED -> "VƯỢT · ${formatPercent(snapshot.percent)}"
-                        snapshot.level == BudgetCalculator.WARNING -> "SẮP HẾT · ${formatPercent(snapshot.percent)}"
-                        snapshot.isFastPace -> "${formatPercent(snapshot.percent)} · Nhanh"
-                        else -> formatPercent(snapshot.percent)
-                    },
-                    color = when {
-                        isAlarm -> Color.White
-                        snapshot.isFastPace -> palette.warning
-                        else -> barColor
-                    },
-                    background = when {
-                        isAlarm -> palette.alarmFill
-                        snapshot.isFastPace -> palette.warningContainer
-                        else -> barColor.copy(alpha = if (palette.isDark) 0.2f else 0.13f)
-                    },
-                )
-                Icon(
-                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                    modifier = Modifier.size(18.dp),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    StatusPill(
+                        text = when {
+                            snapshot.level == BudgetCalculator.EXCEEDED -> "VƯỢT ${formatPercent(snapshot.percent)}"
+                            snapshot.level == BudgetCalculator.WARNING -> "SẮP HẾT ${formatPercent(snapshot.percent)}"
+                            snapshot.isFastPace -> "${formatPercent(snapshot.percent)} · Nhanh"
+                            else -> formatPercent(snapshot.percent)
+                        },
+                        color = when {
+                            isAlarm -> Color.White
+                            snapshot.isFastPace -> palette.warning
+                            else -> barColor
+                        },
+                        background = when {
+                            isAlarm -> palette.alarmFill
+                            snapshot.isFastPace -> palette.warningContainer
+                            else -> barColor.copy(alpha = if (palette.isDark) 0.2f else 0.13f)
+                        },
+                    )
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
 
             // 2. Thanh tiến độ có mốc báo đỏ 80% và vạch nhịp thời gian hiện tại
@@ -1018,8 +1030,7 @@ private fun BudgetCard(
             // 4. Dải gợi ý nhịp chi tiêu & chi phí cố định đã bỏ qua
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = if (isAlarm) palette.alarm.copy(alpha = if (palette.isDark) 0.14f else 0.08f)
-                else MaterialTheme.colorScheme.surfaceContainerLow,
+                color = if (isAlarm) palette.cardSurface else MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     val paceText = when {
@@ -1326,21 +1337,27 @@ private fun BudgetDetailSheet(
 
                     // Thẻ phân tích chi tiết
                     GlassCard(
-                        containerColor = if (isAlarm) palette.criticalContainer.copy(alpha = if (palette.isDark) 0.52f else 0.72f) else palette.cardSurface,
-                        borderColor = if (isAlarm) palette.alarm else palette.cardBorder,
+                        containerColor = if (isAlarm) palette.alarmSurface else palette.cardSurface,
+                        borderColor = if (isAlarm) palette.alarmBorder else palette.cardBorder,
                         contentPadding = 14.dp,
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
                             Row(
                                 Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text("Tiến độ kỳ này", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Tiến độ kỳ này",
+                                    Modifier.weight(1f),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                                 StatusPill(
                                     text = when {
-                                        snapshot.level == BudgetCalculator.EXCEEDED -> "VƯỢT · ${formatPercent(snapshot.percent)}"
-                                        snapshot.level == BudgetCalculator.WARNING -> "SẮP HẾT · ${formatPercent(snapshot.percent)}"
+                                        snapshot.level == BudgetCalculator.EXCEEDED -> "VƯỢT ${formatPercent(snapshot.percent)}"
+                                        snapshot.level == BudgetCalculator.WARNING -> "SẮP HẾT ${formatPercent(snapshot.percent)}"
                                         snapshot.isFastPace -> "${formatPercent(snapshot.percent)} · Nhịp nhanh"
                                         else -> "${formatPercent(snapshot.percent)} · An toàn"
                                     },
@@ -1384,17 +1401,26 @@ private fun BudgetDetailSheet(
                                 isAlarm = isAlarm,
                             )
 
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 Text(
                                     "Mốc báo 80%: ${displayVnd(snapshot.alertThreshold, hidden)}",
+                                    Modifier.weight(1f),
                                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 if (snapshot.totalDays > 1) {
                                     Text(
                                         "Ngày ${snapshot.elapsedDays}/${snapshot.totalDays} (${(snapshot.timeRatio * 100).toInt()}%)",
                                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
                                     )
                                 }
                             }
@@ -1570,16 +1596,19 @@ private fun InsightTile(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    value,
-                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FitText(
+                    text = value,
+                    style = MaterialTheme.typography.titleSmall,
                     color = valueColor,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    minFontSizeSp = 9.5f,
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 if (badge != null && badgeColor != null) {
@@ -1944,30 +1973,61 @@ private fun BudgetEditorSheet(
 
             if (auto) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (palette.isDark) 0.36f else 0.56f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                 ) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (share != null) {
-                            Text("Hôm nay được tiêu", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            AmountText(share.amount, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold)
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconSquircle(
+                                    icon = AppIcons.Sparkles,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    background = MaterialTheme.colorScheme.primary.copy(alpha = if (palette.isDark) 0.24f else 0.14f),
+                                    size = 38.dp,
+                                    iconSize = 18.dp,
+                                )
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text("Mức chi mỗi ngày", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                    AmountText(share.amount, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.12f))
                             Text(
                                 shareText(share, hidden),
                                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                fontWeight = FontWeight.Medium,
                             )
                             Text(
                                 "Ngày nào cũng cùng một mức, không đổi theo số đã tiêu. Mức chỉ đổi khi tiền lương, cách chia hoặc hạn mức tháng đổi.",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                             )
                         } else {
-                            Text(
-                                if (budget.categoryId == null) "Tháng này chưa có lương nên chưa có tiền để chia. Cứ lưu, mức mỗi ngày sẽ tự tính khi có lương."
-                                else "Mục này chưa có hạn mức tháng nên chưa có số tiền để chia. Hãy đặt hạn mức tháng cho mục này trước.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            )
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconSquircle(
+                                    icon = AppIcons.Target,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    size = 36.dp,
+                                    iconSize = 17.dp,
+                                )
+                                Text(
+                                    if (budget.categoryId == null) "Tháng này chưa có lương nên chưa có tiền để chia. Cứ lưu, mức mỗi ngày sẽ tự tính khi có lương."
+                                    else "Mục này chưa có hạn mức tháng nên chưa có số tiền để chia. Hãy đặt hạn mức tháng cho mục này trước.",
+                                    Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
                         }
                     }
                 }
@@ -1991,7 +2051,7 @@ private fun BudgetEditorSheet(
                 val previewAlarm = previewLevel != BudgetCalculator.NONE
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = if (previewAlarm) palette.criticalContainer.copy(alpha = if (palette.isDark) 0.5f else 0.72f)
+                    color = if (previewAlarm) palette.alarmSurface
                     else MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (palette.isDark) 0.36f else 0.56f),
                 ) {
                     Row(

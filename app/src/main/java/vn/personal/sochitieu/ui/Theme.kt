@@ -54,8 +54,12 @@ data class AppPalette(
     val categoryColors: List<Color>,
 ) {
     /** Đỏ đậm cho khoản sắp hết hoặc đã hết tiền; [alarmFill] là nền cho chữ trắng. */
-    val alarm get() = if (isDark) Color(0xFFFF5252) else alarmFill
-    val alarmFill get() = Color(0xFFE00000)
+    val alarm get() = if (isDark) Color(0xFFFF7B81) else alarmFill
+    val alarmFill get() = Color(0xFFD12B38)
+
+    /** Nền đỏ rất nhạt cho thẻ cảnh báo; màu đặc để bóng thẻ không lộ qua. */
+    val alarmSurface get() = if (isDark) Color(0xFF2B181C) else Color(0xFFFFF4F4)
+    val alarmBorder get() = alarm.copy(alpha = if (isDark) 0.45f else 0.35f)
 }
 
 private val JewelLight = listOf(
