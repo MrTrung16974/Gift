@@ -58,6 +58,9 @@ class SplitsTest {
         assertEquals("trả gộp đủ tổng", listOf(true, true), Splits.paidShares(after.copy(reimbursed = 650_000), listOf(650_000)))
         val same = Splits.withShares(dinner, listOf(300_000, 300_000))!!
         assertEquals("một lần trả chỉ tính cho một người", listOf(true, false), Splits.paidShares(same.copy(reimbursed = 300_000), listOf(300_000)))
+        assertEquals("một người chuyển gộp cho hai người", listOf(true, true, false), Splits.paidShares(dinner.copy(reimbursed = 500_000), listOf(500_000)))
+        assertEquals("trả thiếu thì chưa tính", listOf(false, false, false), Splits.paidShares(dinner.copy(reimbursed = 200_000), listOf(200_000)))
+        assertEquals("chỉ biết tổng", emptyList<Boolean>(), Splits.paidShares(dinner.copy(owed = 700_000, reimbursed = 250_000), listOf(250_000)))
 
         assertEquals("sửa số tiền: số từng người được giữ", 650_000L, Splits.owedAfter(uneven, 1_200_000))
         assertEquals("chia đều thì tính lại", 900_000L, Splits.owedAfter(dinner, 1_200_000))

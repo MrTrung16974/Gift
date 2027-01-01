@@ -68,6 +68,7 @@ import vn.personal.sochitieu.domain.formatVnd
 
 private const val MAX_CHIP = 12
 private const val CUSTOM = -1
+private const val FEW_PEOPLE = 4
 
 /** Trong chi tiết khoản chi: mình trả trước, chia cho mấy người, ai đã trả lại. */
 @Composable
@@ -84,6 +85,9 @@ fun SplitCard(tx: TransactionEntity, all: List<TransactionEntity>) = GlassCard {
     val uneven = Splits.customShares(tx).isNotEmpty()
     val paid = Splits.paidShares(tx, received.map { it.amount })
     val left = Splits.remaining(tx)
+    val unpaid = paid.count { !it }
+    val unmatched = tx.reimbursed - shares.filterIndexed { i, _ -> paid[i] }.sum()
+    var showAll by remember(tx.id) { mutableStateOf(false) }
     val active = tx.owed > 0 || received.isNotEmpty()
 
     if (picking) {
@@ -128,15 +132,16 @@ fun SplitCard(tx: TransactionEntity, all: List<TransactionEntity>) = GlassCard {
         )
         Column(Modifier.weight(1f)) {
             Text("Chia tiền với người khác", style = MaterialTheme.typography.titleSmall)
-            Hint("Bạn trả trước cho cả nhóm? Chọn số người (gồm bạn).")
-        }
-        if (active) {
-            StatusPill(
-                text = if (left == 0L) "✓ Đã đủ" else "Còn chờ",
-                color = if (left == 0L) palette.income else palette.warning,
-                background = if (left == 0L) palette.incomeContainer else palette.warningContainer,
+            Hint(
+                when {
+                    !active -> "Bạn trả trước cho cả nhóm? Chọn số người (gồm bạn)."
+                    shares.isEmpty() -> "Bạn đã trả trước ${formatVnd(tx.amount)}"
+                    uneven -> "${tx.people} người · mỗi người một số"
+                    else -> "${tx.people} người · mỗi người ${formatVnd(shares.first())}"
+                },
             )
         }
+        if (active && left == 0L) StatusPill("Đã đủ", palette.income, background = palette.incomeContainer, icon = AppIcons.Check)
     }
 
     val custom = tx.people > MAX_CHIP
@@ -174,40 +179,27 @@ fun SplitCard(tx: TransactionEntity, all: List<TransactionEntity>) = GlassCard {
             border = BorderStroke(1.dp, palette.cardBorder),
         ) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (uneven) {
-                    shares.forEachIndexed { i, amount ->
-                        Row(
-                            Modifier.fillMaxWidth().padding(vertical = 1.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("Người ${i + 2}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                            StatusPill(
-                                text = if (paid[i]) "Đã trả" else "Chờ trả",
-                                color = if (paid[i]) palette.income else palette.warning,
-                                background = if (paid[i]) palette.incomeContainer else palette.warningContainer,
-                                icon = if (paid[i]) AppIcons.Check else null,
-                            )
-                            Spacer(Modifier.weight(1f))
-                            AmountText(
-                                amount = amount,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (paid[i]) palette.income else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.SemiBold,
-                                respectPrivacy = false,
-                            )
-                        }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (left > 0) "Còn chờ" else "Đã nhận đủ",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        AmountText(
+                            amount = if (left > 0) left else tx.reimbursed,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = if (left > 0) palette.warning else palette.income,
+                            fontWeight = FontWeight.Bold,
+                            respectPrivacy = false,
+                        )
                     }
-                    MoneyLine("Phần của bạn", (tx.amount - tx.owed).coerceAtLeast(0))
-                    HorizontalDivider(color = palette.subtleDivider)
-                } else if (shares.isNotEmpty()) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Mỗi người trả bạn", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        StatusPill(formatVnd(shares.first()), MaterialTheme.colorScheme.primary)
+                    if (unpaid > 0) {
+                        StatusPill("$unpaid/${shares.size} người chưa trả", palette.warning, background = palette.warningContainer)
                     }
                 }
 
@@ -231,10 +223,24 @@ fun SplitCard(tx: TransactionEntity, all: List<TransactionEntity>) = GlassCard {
                     }
                 }
 
-                if (tx.owed > 0) MoneyLine("Mọi người cần trả", tx.owed)
-                MoneyLine("Đã nhận lại", tx.reimbursed, valueColor = if (tx.reimbursed > 0) palette.income else Color.Unspecified)
-                if (left > 0) MoneyLine("Còn chờ", left, valueColor = palette.warning)
+                if (left > 0) Hint("Đã nhận ${formatVnd(tx.reimbursed)} / ${formatVnd(tx.owed)}")
+
+                if (shares.isNotEmpty()) {
+                    HorizontalDivider(color = palette.subtleDivider)
+                    // Người chưa trả đứng trước; nhóm đông thì thu gọn.
+                    val order = shares.indices.sortedBy { paid[it] }
+                    (if (showAll || shares.size <= FEW_PEOPLE + 1) order else order.take(FEW_PEOPLE)).forEach { PersonLine(it + 2, shares[it], paid[it]) }
+                    if (shares.size > FEW_PEOPLE + 1) {
+                        TextButton(
+                            onClick = { showAll = !showAll },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                        ) { Text(if (showAll) "Thu gọn" else "Xem thêm ${shares.size - FEW_PEOPLE} người") }
+                    }
+                    if (left > 0 && unmatched > 0) Hint("Có ${formatVnd(unmatched)} đã nhận nhưng chưa khớp số của ai.")
+                }
+
                 HorizontalDivider(color = palette.subtleDivider)
+                if (tx.owed > 0) MoneyLine("Phần của bạn", (tx.amount - tx.owed).coerceAtLeast(0))
                 MoneyLine(
                     "Tính vào chi của bạn lúc này",
                     (tx.amount - tx.reimbursed).coerceAtLeast(0),
@@ -518,6 +524,33 @@ fun PlanIncomeSheet(all: List<TransactionEntity>, range: TimeRange, onClose: () 
             }
             Spacer(Modifier.height(16.dp))
         }
+    }
+}
+
+/** Một người trong nhóm: phải trả bao nhiêu, đã trả chưa. */
+@Composable
+private fun PersonLine(number: Int, amount: Long, paid: Boolean) {
+    val palette = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 1.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Người $number", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+        StatusPill(
+            text = if (paid) "Đã trả" else "Chưa trả",
+            color = if (paid) palette.income else palette.warning,
+            background = if (paid) palette.incomeContainer else palette.warningContainer,
+            icon = if (paid) AppIcons.Check else null,
+        )
+        Spacer(Modifier.weight(1f))
+        AmountText(
+            amount = amount,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (paid) palette.income else MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.SemiBold,
+            respectPrivacy = false,
+        )
     }
 }
 

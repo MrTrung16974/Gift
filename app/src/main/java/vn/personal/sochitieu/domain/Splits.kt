@@ -36,10 +36,16 @@ object Splits {
     fun owedAfter(tx: TransactionEntity, amount: Long): Long =
         if (customShares(tx).isEmpty() && tx.owed == owed(tx.amount, tx.people)) owed(amount, tx.people) else tx.owed
 
-    /** Phần nào của [sharesOf] đã có người chuyển đúng số đó; mỗi khoản nhận chỉ tính cho một người. Nhận đủ tổng thì ai cũng đã trả. */
+    /**
+     * Phần nào của [sharesOf] đã có người chuyển đúng số đó; mỗi khoản nhận chỉ tính cho một người. Nhận đủ tổng thì ai cũng đã trả.
+     * Ai cũng trả số như nhau thì đếm theo tổng đã nhận, vì một người có thể chuyển gộp cho nhiều người.
+     */
     fun paidShares(tx: TransactionEntity, received: List<Long>): List<Boolean> {
+        val shares = sharesOf(tx)
+        val each = shares.distinct().singleOrNull() ?: 0
+        if (each > 0) return shares.indices.map { it < received.sum() / each || remaining(tx) == 0L }
         val left = received.toMutableList()
-        return sharesOf(tx).map { left.remove(it) || remaining(tx) == 0L }
+        return shares.map { left.remove(it) || remaining(tx) == 0L }
     }
 
     /** Còn chờ bao nhiêu. */
