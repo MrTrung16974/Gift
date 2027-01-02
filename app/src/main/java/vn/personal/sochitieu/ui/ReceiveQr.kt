@@ -57,7 +57,7 @@ import java.io.File
 
 /**
  * Mã QR nhận tiền: lấy từ ảnh trong máy hoặc ảnh vừa sao chép, rồi gửi hay sao chép lại cho mọi người quét.
- * App chỉ giữ nội dung mã và tự vẽ lại, không giữ ảnh gốc.
+ * Một mã dùng chung cho mọi lần đòi tiền. App chỉ giữ nội dung mã và tự vẽ lại, không giữ ảnh gốc.
  * @param account tài khoản đang ghi trong tin nhắn. @param onAccount điền tài khoản đọc được từ mã.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -105,34 +105,38 @@ internal fun ReceiveQr(account: String, onAccount: (String) -> Unit) {
         border = BorderStroke(1.dp, palette.cardBorder),
     ) {
         Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            val fits = payload.isNotEmpty() && BankQr.fits(payload, account)
+            val saved = payload.isNotEmpty()
+            val fits = saved && BankQr.fits(payload, account)
+            // Dòng dưới ảnh luôn là tài khoản của chính mã, kể cả khi tin nhắn đang ghi tài khoản khác.
+            val owner = if (fits) account else BankQr.parse(payload)?.line.orEmpty()
             val picture = remember(payload) { payload.takeIf { it.isNotEmpty() }?.let { runCatching { drawQr(it, 480) }.getOrNull() } }
-            if (fits && picture != null) {
+            if (picture != null) {
                 Image(picture.asImageBitmap(), "Mã QR nhận tiền", Modifier.size(84.dp).clip(RoundedCornerShape(10.dp)))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Mã QR nhận tiền", style = MaterialTheme.typography.labelLarge)
                 Hint(
                     when {
-                        fits -> "Gửi QR trước, rồi gửi tin nhắn. Mọi người quét là ra tài khoản của bạn."
-                        payload.isNotEmpty() -> "Mã QR đã lưu là của tài khoản khác nên không dùng ở đây. Tải mã của tài khoản này lên nhé."
-                        else -> "Tải ảnh QR ngân hàng của bạn lên, app tự điền số tài khoản."
+                        fits -> "Dùng chung cho mọi lần đòi tiền. Gửi QR trước, rồi gửi tin nhắn."
+                        saved -> "Mã này là của $owner. Tin nhắn chưa ghi tài khoản này."
+                        else -> "Tải ảnh QR ngân hàng lên một lần, dùng cho mọi lần đòi tiền. App tự điền số tài khoản."
                     },
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (fits) {
-                        StatusPill("Gửi QR", primary, icon = AppIcons.Send, onClick = { scope.launch { shareQr(context, payload, account) } })
+                    if (saved) {
+                        StatusPill("Gửi QR", primary, icon = AppIcons.Send, onClick = { scope.launch { shareQr(context, payload, owner) } })
                         StatusPill("Sao chép QR", primary, icon = AppIcons.Copy, onClick = {
                             scope.launch {
-                                val uri = qrFile(context, payload, account)
+                                val uri = qrFile(context, payload, owner)
                                 context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newUri(context.contentResolver, "Mã QR", uri))
                                 context.toast("Đã sao chép ảnh QR.")
                             }
                         })
                     }
-                    StatusPill(if (fits) "Đổi QR" else "Tải ảnh QR lên", primary, icon = AppIcons.Photo, onClick = pick)
-                    if (!fits) StatusPill("Dán QR", primary, onClick = paste)
-                    if (payload.isNotEmpty()) {
+                    if (saved && !fits) StatusPill("Ghi tài khoản này", primary, icon = AppIcons.Bank, onClick = { onAccount(owner) })
+                    StatusPill(if (saved) "Đổi QR" else "Tải ảnh QR lên", primary, icon = AppIcons.Photo, onClick = pick)
+                    if (!saved) StatusPill("Dán QR", primary, onClick = paste)
+                    if (saved) {
                         StatusPill("Xóa QR", MaterialTheme.colorScheme.onSurfaceVariant, onClick = {
                             payload = ""
                             c.settings.receiveQr = ""
