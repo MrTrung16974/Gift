@@ -10,12 +10,15 @@ import vn.personal.sochitieu.data.Backup
 import vn.personal.sochitieu.data.ReceiptStore
 import vn.personal.sochitieu.data.Settings
 import vn.personal.sochitieu.service.AlertManager
+import vn.personal.sochitieu.service.AutoBackup
 import vn.personal.sochitieu.service.CategoryAsker
 import vn.personal.sochitieu.service.Ledger
 import vn.personal.sochitieu.service.Notifications
+import vn.personal.sochitieu.ui.TodayWidget
 import vn.personal.sochitieu.work.Work
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import vn.personal.sochitieu.data.TransactionEntity
@@ -37,6 +40,7 @@ class AppContainer(context: Context) {
     val asker by lazy { CategoryAsker(context, dao) }
     val ledger by lazy { Ledger(context, db, settings, alerts, asker, receipts, scope) }
     val backup by lazy { Backup(context, db, receipts, settings) }
+    val autoBackup by lazy { AutoBackup(context, backup) }
 }
 
 class App : Application() {
@@ -54,6 +58,7 @@ class App : Application() {
             container.ledger.labelOldCategories()
             container.ledger.matchRefunds()
             container.alerts.evaluate()
+            container.settings.hideAmounts.drop(1).collect { TodayWidget.refresh(this@App) }
         }
     }
 }

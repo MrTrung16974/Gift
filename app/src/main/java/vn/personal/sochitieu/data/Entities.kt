@@ -58,6 +58,17 @@ data class TransactionEntity(
     @ColumnInfo(defaultValue = "") val parts: String = "",
     /** Số từng người khác phải trả khi chia không đều, dạng "số tiền;…", tổng luôn bằng [owed]; trống = chia đều. Xem Splits. */
     @ColumnInfo(defaultValue = "") val shares: String = "",
+    /**
+     * Các khoản chi cộng lại để chia chung (một bữa ăn trả nhiều lần) có cùng số này, là id của một khoản trong nhóm; null = chia riêng.
+     * [people], [shares] giống nhau ở mọi khoản; [owed], [reimbursed] là phần của riêng khoản này. Xem Splits.
+     */
+    val splitGroup: Long? = null,
+    /** Tên những người khác, theo thứ tự của Splits.sharesOf, dạng "Nam;;Lan"; chỗ trống là chưa đặt tên. Giống nhau ở mọi khoản chia chung. */
+    @ColumnInfo(defaultValue = "") val names: String = "",
+    /** Người dùng chọn khoản trả lại này là của ai trong [names], dạng "Nam;Lan"; trống = tự đoán. Xem Splits.payersOf. */
+    @ColumnInfo(defaultValue = "") val payer: String = "",
+    /** Một lần chuyển trả cho nhiều bữa: phần của các khoản chi khác [repaysId], dạng "id:số tiền;…"; còn lại là của [repaysId]. Xem Splits.pieces. */
+    @ColumnInfo(defaultValue = "") val repayParts: String = "",
 )
 
 /** Khoản phải đóng hàng tháng: tiền nhà, điện, trả góp... Tháng lưu theo YearMonth.toIndex(). */

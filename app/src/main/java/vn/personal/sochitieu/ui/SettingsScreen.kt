@@ -1,7 +1,9 @@
 package vn.personal.sochitieu.ui
 
 import android.content.Intent
+import android.appwidget.AppWidgetManager
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -82,13 +84,16 @@ import vn.personal.sochitieu.data.CategoryRuleEntity
 import vn.personal.sochitieu.data.OwnAccountEntity
 import vn.personal.sochitieu.data.ThemeMode
 import vn.personal.sochitieu.domain.BackupException
+import vn.personal.sochitieu.domain.BackupSchedule
 import vn.personal.sochitieu.domain.Bank
 import vn.personal.sochitieu.domain.SampleMasker
 import vn.personal.sochitieu.domain.TransferMatcher
 import vn.personal.sochitieu.domain.foldVietnamese
+import vn.personal.sochitieu.domain.toLocalDate
 import vn.personal.sochitieu.service.BankNotificationListener
 import vn.personal.sochitieu.work.Work
 import java.time.LocalDate
+import java.time.ZoneId
 
 private enum class Page(val title: String) {
     ROOT("Cài đặt"),
@@ -181,6 +186,9 @@ private fun Root(open: (Page) -> Unit) {
     var hasPin by remember { mutableStateOf(settings.hasPin) }
     var biometric by remember { mutableStateOf(settings.biometricEnabled) }
     var trust by remember { mutableStateOf(settings.trustGenericParser) }
+
+    val canPinWidget = remember { AppWidgetManager.getInstance(context)?.isRequestPinAppWidgetSupported == true }
+    val autoBackup by rememberContainer().autoBackup.state.collectAsStateWithLifecycle()
 
     val totalSources = sources.size + zaloBanks.size
 
@@ -314,6 +322,18 @@ private fun Root(open: (Page) -> Unit) {
             ) {
                 Switch(hideAmounts, { settings.setHideAmounts(it) })
             }
+
+            if (canPinWidget) {
+                HorizontalDivider(color = palette.subtleDivider)
+                SettingRow(
+                    title = "Ô ngoài màn hình chính",
+                    detail = "Xem hôm nay còn tiêu được bao nhiêu và ghi nhanh, không cần mở app",
+                    icon = AppIcons.Wallet,
+                    onClick = { AppWidgetManager.getInstance(context).requestPinAppWidget(TodayWidget.component(context), null, null) },
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     }
 
@@ -415,7 +435,11 @@ private fun Root(open: (Page) -> Unit) {
         HorizontalDivider(color = palette.subtleDivider)
         SettingRow(
             title = Page.BACKUP.title,
-            detail = "Xuất hoặc khôi phục file sao lưu mã hóa AES-256",
+            detail = when {
+                autoBackup.folder == null -> "Chưa bật tự sao lưu · mất máy là mất sổ"
+                autoBackup.error != null -> "Lần tự sao lưu gần nhất bị lỗi · chạm để sửa"
+                else -> "Tự sao lưu mỗi tuần · gần nhất ${backupDay(autoBackup.lastAt)}"
+            },
             icon = AppIcons.BackupCloud,
             onClick = { open(Page.BACKUP) },
         ) {
@@ -1016,6 +1040,68 @@ private fun Samples() {
 }
 
 @OptIn(ExperimentalLayoutApi::class)
+private fun backupDay(at: Long): String = at.toLocalDate(ZoneId.systemDefault()).let { "%02d/%02d/%d".format(it.dayOfMonth, it.monthValue, it.year) }
+
+/** Bật, đổi chỗ lưu, tắt việc tự sao lưu mỗi tuần. */
+@Composable
+private fun AutoBackupCard(busy: Boolean, run: (String, suspend () -> Unit) -> Unit) {
+    val c = rememberContainer()
+    val palette = LocalPalette.current
+    val auto by c.autoBackup.state.collectAsStateWithLifecycle()
+    var folder by remember { mutableStateOf<Uri?>(null) }
+    var turningOff by remember { mutableStateOf(false) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { folder = it }
+    fun choose() {
+        AppLock.awaitingResult = true
+        pick.launch(DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents"))
+    }
+
+    GlassCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SettingRow(
+                title = "Tự sao lưu mỗi tuần",
+                detail = if (auto.folder == null) "Chọn thư mục và đặt mật khẩu một lần, app tự làm phần còn lại" else "Vào ${auto.folderName} · giữ ${BackupSchedule.KEEP} bản mới nhất",
+                icon = AppIcons.ShieldLock,
+            ) {
+                Switch(auto.folder != null, { on -> if (on) choose() else turningOff = true }, enabled = !busy)
+            }
+            if (auto.folder != null) {
+                Text(
+                    auto.error ?: if (auto.lastAt > 0) "Bản gần nhất: ${backupDay(auto.lastAt)}, đã kiểm tra mở lại được." else "Đang tạo bản đầu tiên…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (auto.error != null) palette.expense else palette.income,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(::choose, Modifier.weight(1f).height(46.dp), enabled = !busy, shape = RoundedCornerShape(14.dp)) { Text("Đổi chỗ lưu") }
+                    FilledTonalButton(
+                        { run("Đã tạo bản sao lưu.") { c.autoBackup.runNow()?.let { throw BackupException(it) } } },
+                        Modifier.weight(1f).height(46.dp), enabled = !busy, shape = RoundedCornerShape(14.dp),
+                    ) { Text("Sao lưu ngay") }
+                }
+            }
+            Hint("File nằm trong máy này. Thỉnh thoảng chép một bản lên Drive hoặc máy tính để mất điện thoại vẫn còn sổ.")
+        }
+    }
+
+    folder?.let { uri ->
+        SecretDialog(
+            "Mật khẩu cho bản tự sao lưu", "Từ 8 ký tự. Hãy ghi lại ở nơi khác: sang máy mới phải nhập đúng mật khẩu này mới khôi phục được.",
+            min = 8, digits = false, repeat = true, onClose = { folder = null },
+        ) { secret ->
+            folder = null
+            run("Đã bật tự sao lưu và tạo bản đầu tiên.") { c.autoBackup.enable(uri, secret)?.let { throw BackupException(it) } }
+        }
+    }
+    if (turningOff) AlertDialog(
+        onDismissRequest = { turningOff = false },
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("Tắt tự sao lưu?") },
+        text = { Hint("Các bản đã tạo vẫn được giữ nguyên trong thư mục.") },
+        confirmButton = { Button({ turningOff = false; run("Đã tắt tự sao lưu.") { c.autoBackup.disable() } }, shape = RoundedCornerShape(12.dp)) { Text("Tắt") } },
+        dismissButton = { TextButton({ turningOff = false }) { Text("Hủy") } },
+    )
+}
+
 @Composable
 private fun BackupPage() {
     val c = rememberContainer()
@@ -1065,7 +1151,7 @@ private fun BackupPage() {
                 Text("Sao lưu mã hóa AES-256-GCM", style = MaterialTheme.typography.titleMedium, color = Color.White)
             }
             Text(
-                "Gồm toàn bộ giao dịch, hạn mức, khoản định kỳ, danh mục, từ khóa và ảnh hóa đơn. Mật khẩu không được lưu lại nên quên mật khẩu sẽ không thể khôi phục.",
+                "Gồm toàn bộ giao dịch, hạn mức, khoản định kỳ, danh mục, từ khóa và ảnh hóa đơn. Quên mật khẩu thì không có cách nào khôi phục.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White.copy(alpha = 0.88f),
             )
@@ -1105,6 +1191,8 @@ private fun BackupPage() {
             }
         }
     }
+
+    AutoBackupCard(busy, ::run)
 
     if (askExport) {
         SecretDialog("Mật khẩu sao lưu", "Đặt mật khẩu từ 8 ký tự trở lên.", min = 8, digits = false, repeat = true, onClose = { askExport = false }) {

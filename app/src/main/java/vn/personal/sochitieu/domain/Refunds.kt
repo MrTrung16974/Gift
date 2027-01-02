@@ -32,7 +32,7 @@ object Refunds {
         val codes = codes(refund.content)
         options.firstOrNull { e -> codes(e.content).any { it in codes } }?.let { return it }
         // Bạn bè cũng hay ghi "hoàn tiền": đang có khoản chờ trả thì để người dùng chọn.
-        if (Splits.worthAsking(refund, all).isNotEmpty()) return null
+        if (Splits.worthAsking(refund, all).isNotEmpty() || Splits.debtFor(refund, all) != null) return null
         return options.firstOrNull { it.amount == refund.amount && it.reimbursed == 0L && it.people == 0 && refund.occurredAt - it.occurredAt <= 7 * DAY }
     }
 

@@ -846,6 +846,47 @@ object AppIcons {
             }
         }
     }
+
+    /** Biểu tượng gửi tin nhắn / chia sẻ. */
+    val Send: ImageVector by lazy {
+        strokeIcon("Send") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(20.5f, 3.5f)
+                lineTo(10.5f, 13.5f)
+                moveTo(20.5f, 3.5f)
+                lineTo(14f, 20.5f)
+                lineTo(10.5f, 13.5f)
+                lineTo(3.5f, 10f)
+                close()
+            }
+        }
+    }
+
+    /** Biểu tượng sao chép nội dung. */
+    val Copy: ImageVector by lazy {
+        strokeIcon("Copy") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(11f, 9f)
+                horizontalLineTo(18f)
+                curveTo(19.1f, 9f, 20f, 9.9f, 20f, 11f)
+                verticalLineTo(19f)
+                curveTo(20f, 20.1f, 19.1f, 21f, 18f, 21f)
+                horizontalLineTo(11f)
+                curveTo(9.9f, 21f, 9f, 20.1f, 9f, 19f)
+                verticalLineTo(11f)
+                curveTo(9f, 9.9f, 9.9f, 9f, 11f, 9f)
+                close()
+                moveTo(6f, 15f)
+                horizontalLineTo(5.5f)
+                curveTo(4.7f, 15f, 4f, 14.3f, 4f, 13.5f)
+                verticalLineTo(5.5f)
+                curveTo(4f, 4.7f, 4.7f, 4f, 5.5f, 4f)
+                horizontalLineTo(13.5f)
+                curveTo(14.3f, 4f, 15f, 4.7f, 15f, 5.5f)
+                verticalLineTo(6f)
+            }
+        }
+    }
 }
 
 data class CategoryVisual(val icon: ImageVector, val color: Color)

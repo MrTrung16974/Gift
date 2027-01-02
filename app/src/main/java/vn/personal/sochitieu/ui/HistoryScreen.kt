@@ -8,7 +8,9 @@ import androidx.compose.ui.focus.FocusRequester
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.produceState
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -16,9 +18,12 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -81,9 +86,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -177,6 +187,25 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
     }
     var sorting by rememberSaveable { mutableStateOf(false) }
 
+    // Nhấn giữ một khoản chi để chọn nhiều khoản rồi chia tiền một lần.
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    var selection by remember { mutableStateOf(emptySet<Long>()) }
+    var splitting by remember { mutableStateOf(false) }
+    var holdTipDismissed by rememberSaveable { mutableStateOf(false) }
+    val selected = remember(selection, txs) { txs.filter { it.id in selection && it.type == TxType.EXPENSE } }
+    val selecting = selected.isNotEmpty()
+    BackHandler(selecting) { selection = emptySet() }
+    val select = { tx: TransactionEntity ->
+        val next = Splits.select(selection, tx, txs)
+        if (next != null) selection = next
+        else context.toast(
+            if (tx.type != TxType.EXPENSE) "Chỉ chia được khoản chi."
+            else if (tx.splitGroup != null) "Khoản này đang chia chung với nhóm khác."
+            else "Khoản này không chia chung được với các khoản đã chọn.",
+        )
+    }
+
     val byId = remember(txs) { txs.associateBy { it.id } }
     val categoryMap = remember(categories) { categories.associateBy { it.id } }
     val billMap = remember(bills) { bills.associateBy { it.id } }
@@ -189,7 +218,8 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
     val totalReviewCount = remember(txs) { txs.count { it.needsReview } }
     val openCount = remember(txs) { txs.count(CategoryLearner::isOpen) }
     val waiting = remember(txs) { txs.sumOf(Splits::remaining) }
-    val waitingCount = remember(txs) { txs.count { Splits.remaining(it) > 0 } }
+    val waitingCount = remember(txs) { txs.filter { Splits.remaining(it) > 0 }.distinctBy { it.splitGroup ?: it.id }.size }
+    val shared = remember(txs) { txs.filter { it.splitGroup != null }.groupBy { it.splitGroup } }
     val attentionBills = remember(bills, txs, today, cycle) { MonthlyBills.needingAttention(bills, txs, today, cycle) }
 
     val todayExpense = remember(txs, today) {
@@ -240,6 +270,35 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
     }
 
     val shownList = remember(shown) { shown.values.flatten() }
+    // Các khoản đang hiển thị có thể gộp chung vào nhóm đang chọn (làm mờ khoản không hợp lệ để dễ nhìn).
+    val selectableIds = remember(selection, selected, shownList, shared) {
+        if (selected.isEmpty()) emptySet()
+        else {
+            val order = compareBy<TransactionEntity>({ it.occurredAt }, { it.id })
+            val selOrdered = selected.sortedWith(order)
+            val selOpener = selOrdered.find { it.splitGroup != null } ?: selOrdered.first()
+            val selGroup = selOpener.splitGroup
+            val allSelUnpaid = selected.all { it.reimbursed < it.amount }
+            shownList.mapNotNullTo(hashSetOf()) { tx ->
+                if (tx.id in selection) return@mapNotNullTo tx.id
+                if (tx.type != TxType.EXPENSE || tx.transferState == TransferState.PENDING) return@mapNotNullTo null
+                val ok = when {
+                    tx.splitGroup != null -> {
+                        if (selGroup != null) tx.splitGroup == selGroup
+                        else {
+                            val grpFirst = shared[tx.splitGroup]?.minWithOrNull(order) ?: tx
+                            allSelUnpaid && selected.all { kotlin.math.abs(it.occurredAt - grpFirst.occurredAt) <= Refunds.LOOK_BACK }
+                        }
+                    }
+                    tx.reimbursed >= tx.amount -> false
+                    selGroup == null && order.compare(tx, selOpener) < 0 ->
+                        allSelUnpaid && selected.all { kotlin.math.abs(it.occurredAt - tx.occurredAt) <= Refunds.LOOK_BACK }
+                    else -> kotlin.math.abs(tx.occurredAt - selOpener.occurredAt) <= Refunds.LOOK_BACK
+                }
+                if (ok) tx.id else null
+            }
+        }
+    }
 
     Box(modifier.fillMaxSize()) {
         LazyColumn(
@@ -580,6 +639,7 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
                         detail = "$waitingCount khoản trả trước cho nhóm · chạm từng khoản để ghi nhận khi nhận tiền.",
                     )
                 }
+                item(key = "debts") { DebtsCard(txs, waiting) { openId = it } }
             }
 
             if (filter == Filter.REVIEW && totalReviewCount > 1) {
@@ -590,6 +650,34 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
                         shape = RoundedCornerShape(14.dp),
                     ) {
                         Text("✓ Xác nhận tất cả $totalReviewCount giao dịch")
+                    }
+                }
+            }
+
+            // Gợi ý nhẹ lần đầu cho người chưa từng chia chung; có nút ẩn đi.
+            if (!selecting && !holdTipDismissed && shared.isEmpty() && filter in listOf(Filter.ALL, Filter.EXPENSE, Filter.WAITING) && shownList.count { it.type == TxType.EXPENSE } > 1) {
+                item(key = "hold_hint") {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (palette.isDark) 0.28f else 0.42f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconSquircle(AppIcons.Users, MaterialTheme.colorScheme.primary, size = 30.dp, iconSize = 15.dp)
+                            Text(
+                                "Mẹo: Nhấn giữ một khoản chi để chọn nhiều khoản rồi chia tiền chung.",
+                                Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            IconButton({ holdTipDismissed = true }, Modifier.size(30.dp)) {
+                                Icon(Icons.Default.Close, "Ẩn mẹo", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
             }
@@ -679,8 +767,16 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
                                         partNames = Parts.names(tx) { categoryMap[it]?.name },
                                         bill = if (MonthlyBills.isPayment(tx)) tx.billId?.let(billMap::get) else null,
                                         suggested = tx.id in suggested,
-                                        repaidCategory = tx.repaysId?.let(byId::get)?.categoryId?.let(categoryMap::get)?.name,
-                                        onOpen = { openId = tx.id },
+                                        shared = tx.splitGroup?.let(shared::get),
+                                        // Trả cho cả nhóm thì không thuộc riêng mục nào.
+                                        repaidCategory = tx.repaysId?.let(byId::get)?.takeIf { it.splitGroup == null && tx.repayParts.isEmpty() }?.categoryId?.let(categoryMap::get)?.name,
+                                        picked = if (selecting) tx.id in selection else null,
+                                        selectable = tx.id in selectableIds,
+                                        onOpen = { if (selecting) select(tx) else openId = tx.id },
+                                        onHold = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            select(tx)
+                                        },
                                         onConfirm = { scope.launch { c.ledger.confirm(tx.id) } },
                                     )
                                     if (idx < list.lastIndex) {
@@ -698,15 +794,85 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
             }
         }
 
-        ExtendedFloatingActionButton(
-            onClick = { adding = true },
+        AnimatedVisibility(
+            visible = selecting,
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp),
+            enter = slideInVertically { it / 2 } + fadeIn(),
+            exit = slideOutVertically { it / 2 } + fadeOut(),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = palette.cardSurfaceElevated,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                shadowElevation = 10.dp,
+            ) {
+                Row(
+                    Modifier.padding(start = 10.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .clickable { selection = emptySet() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Default.Close, "Bỏ chọn", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            if (selected.size == 1) "Đã chọn 1 khoản · chạm thêm để gộp" else "Đã chọn ${selected.size} khoản",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        AmountText(
+                            selected.sumOf { it.amount },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Button(
+                        onClick = { splitting = true },
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        Icon(AppIcons.Users, null, Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (selected.size > 1) "Chia chung" else "Chia tiền", maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = !selecting,
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-            shape = RoundedCornerShape(18.dp),
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            icon = { Icon(Icons.Default.Add, null) },
-            text = { Text("Ghi giao dịch", fontWeight = FontWeight.SemiBold) },
-        )
+            enter = fadeIn() + slideInVertically { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 },
+        ) {
+            ExtendedFloatingActionButton(
+                onClick = { adding = true },
+                shape = RoundedCornerShape(18.dp),
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                icon = { Icon(Icons.Default.Add, null) },
+                text = { Text("Ghi giao dịch", fontWeight = FontWeight.SemiBold) },
+            )
+        }
+    }
+
+    if (splitting) Splits.opener(selection, txs)?.let { opener ->
+        TogetherSheet(opener, Splits.groupOf(opener, txs), txs, { splitting = false }, selection) { others, people ->
+            scope.launch { c.ledger.splitTogether(opener.id, others, people) }
+            splitting = false
+            selection = emptySet()
+            openId = opener.id // Để đặt tên và nhắn mọi người ngay.
+        }
     }
 
     openId?.let(byId::get)?.let { tx ->
@@ -1033,9 +1199,16 @@ private fun TransactionRow(
     partNames: String?,
     bill: MonthlyBillEntity?,
     suggested: Boolean,
+    /** Các khoản được chia chung với khoản này, gồm cả nó. */
+    shared: List<TransactionEntity>?,
     /** Mục của khoản chi mà khoản tiền vào này trả lại. */
     repaidCategory: String?,
+    /** Đang chọn nhiều khoản: khoản này được chọn chưa; null là không ở chế độ chọn. */
+    picked: Boolean?,
+    /** Khoản này có hợp lệ để gộp vào nhóm đang chọn không. */
+    selectable: Boolean,
     onOpen: () -> Unit,
+    onHold: () -> Unit,
     onConfirm: () -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -1060,16 +1233,32 @@ private fun TransactionRow(
         TxType.EXPENSE -> "-"
         TxType.TRANSFER, TxType.SAVING -> ""
     }
+    val dimmed = picked == false && !selectable
+    val rowBg by animateColorAsState(
+        targetValue = if (picked == true) MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (palette.isDark) 0.34f else 0.45f) else Color.Transparent,
+        animationSpec = tween(180),
+        label = "tx_row_bg",
+    )
 
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onOpen)
+            .background(rowBg)
+            .combinedClickable(onLongClickLabel = "Chọn để chia tiền", onLongClick = onHold, onClick = onOpen)
+            .semantics { if (picked != null) selected = picked }
+            .alpha(if (dimmed) 0.42f else 1f)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconSquircle(icon = icon, tint = tint, size = 44.dp, iconSize = 20.dp)
+        // Cùng cỡ với biểu tượng nên danh sách không xê dịch khi bắt đầu chọn.
+        if (picked != null && (picked || selectable)) {
+            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                RoundedCheckBox(checked = picked, size = 24.dp)
+            }
+        } else {
+            IconSquircle(icon = icon, tint = tint, size = 44.dp, iconSize = 20.dp)
+        }
 
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
@@ -1094,14 +1283,31 @@ private fun TransactionRow(
                     background = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                 )
             }
+            val hidden = LocalHideAmounts.current
+            if (shared != null) {
+                val rem = shared.sumOf(Splits::remaining)
+                StatusPill(
+                    text = "Chia chung ${shared.size} khoản · " + if (rem > 0) "chờ ${displayVnd(rem, hidden)}" else "đã đủ",
+                    color = if (rem > 0) palette.warning else palette.income,
+                    background = if (rem > 0) palette.warningContainer else palette.incomeContainer,
+                    icon = if (rem > 0) AppIcons.Users else AppIcons.Check,
+                )
+            } else if (Splits.remaining(tx) > 0) {
+                val rem = Splits.remaining(tx)
+                StatusPill(
+                    text = "Chờ trả lại ${displayVnd(rem, hidden)}",
+                    color = palette.warning,
+                    background = palette.warningContainer,
+                    icon = AppIcons.Users,
+                )
+            }
             val status = when {
                 tx.transferState == TransferState.PENDING -> "Đang chờ khớp chuyển nội bộ…"
                 tx.transferState == TransferState.AUTO -> if (tx.accountVerified) "Tự ghép · khớp số tài khoản" else "Tự ghép · chỉ khớp số tiền và giờ"
                 suggested -> "Có thể là chuyển nội bộ · chạm để gộp"
-                Splits.remaining(tx) > 0 -> "Chờ trả lại ${displayVnd(Splits.remaining(tx), LocalHideAmounts.current)}" +
-                    if (tx.reimbursed > 0) " · đã nhận ${displayVnd(tx.reimbursed, LocalHideAmounts.current)}" else ""
+                shared != null || Splits.remaining(tx) > 0 -> null
                 tx.type == TxType.EXPENSE && tx.people == 0 && tx.reimbursed >= tx.amount -> "Đã hoàn lại hết, không tính vào chi"
-                tx.reimbursed > 0 -> "Đã được trả lại ${displayVnd(tx.reimbursed, LocalHideAmounts.current)}"
+                tx.reimbursed > 0 -> "Đã được trả lại ${displayVnd(tx.reimbursed, hidden)}"
                 Splits.isRepayment(tx) -> if (tx.repaysId == null) "Tiền hoàn lại, đã cộng vào tiền còn lại · chạm để chọn khoản bị trừ"
                     else "${if (Refunds.isRefund(tx.content)) "Tiền hoàn lại" else "Được trả lại"} · đã cộng lại vào ${repaidCategory?.let { "tiền $it" } ?: "khoản chi"}"
                 else -> null
@@ -1125,7 +1331,7 @@ private fun TransactionRow(
             if (tx.feeAmount > 0) {
                 Hint("Phí ${displayVnd(tx.feeAmount, LocalHideAmounts.current)}")
             }
-            if (tx.needsReview) {
+            if (tx.needsReview && picked == null) {
                 StatusPill(
                     text = "Xác nhận",
                     color = palette.warning,
@@ -1243,6 +1449,16 @@ internal fun TransactionDetailSheet(
                         textAlign = TextAlign.Center,
                     )
                     Hint(dateTimeText(tx.occurredAt))
+                    if (tx.type == TxType.EXPENSE && tx.splitGroup != null) {
+                        val group = remember(tx, all) { Splits.groupOf(tx, all) }
+                        if (group.size > 1) {
+                            StatusPill(
+                                text = "Chia chung ${group.size} khoản · tổng ${formatVnd(Splits.whole(group).amount)}",
+                                color = MaterialTheme.colorScheme.primary,
+                                icon = AppIcons.Users,
+                            )
+                        }
+                    }
                     tx.balance?.let {
                         StatusPill(
                             text = "Số dư sau GD: ${formatVnd(it)}",

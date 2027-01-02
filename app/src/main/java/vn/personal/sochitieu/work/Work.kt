@@ -11,6 +11,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import kotlinx.coroutines.launch
 import vn.personal.sochitieu.container
 import vn.personal.sochitieu.data.Settings
 import vn.personal.sochitieu.domain.BudgetCalculator
@@ -26,6 +27,7 @@ import vn.personal.sochitieu.domain.formatVnd
 import vn.personal.sochitieu.domain.toLocalDate
 import vn.personal.sochitieu.domain.typeLabel
 import vn.personal.sochitieu.service.Notifications
+import vn.personal.sochitieu.ui.TodayWidget
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
@@ -41,6 +43,10 @@ object Work {
         scheduleReport(context, settings, ExistingWorkPolicy.KEEP)
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
             "cleanup", ExistingPeriodicWorkPolicy.KEEP, PeriodicWorkRequestBuilder<CleanupWorker>(1, TimeUnit.DAYS).build(),
+        )
+        // Mỗi ngày xem đã đến hạn tuần chưa, nên lần hỏng hay lần máy tắt được thử lại ngay hôm sau.
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            "auto_backup", ExistingPeriodicWorkPolicy.KEEP, PeriodicWorkRequestBuilder<AutoBackupWorker>(1, TimeUnit.DAYS).build(),
         )
     }
 
@@ -158,11 +164,20 @@ class CleanupWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     }
 }
 
+class AutoBackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        applicationContext.container.autoBackup.runIfDue()
+        return Result.success()
+    }
+}
+
 /** Đổi giờ hoặc múi giờ làm sai khoảng chờ đã tính, nên phải đặt lại lịch. */
 class TimeChangeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_TIME_CHANGED || intent.action == Intent.ACTION_TIMEZONE_CHANGED) {
             Work.scheduleReport(context, context.container.settings, ExistingWorkPolicy.REPLACE)
+            val pending = goAsync()
+            context.container.scope.launch { try { TodayWidget.refresh(context) } finally { pending.finish() } }
         }
     }
 }

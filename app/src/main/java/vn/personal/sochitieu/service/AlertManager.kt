@@ -17,13 +17,19 @@ import vn.personal.sochitieu.domain.MonthPlan
 import vn.personal.sochitieu.domain.TransferState
 import vn.personal.sochitieu.domain.formatVnd
 import vn.personal.sochitieu.domain.toLocalDate
+import vn.personal.sochitieu.ui.TodayWidget
 import java.time.ZoneId
 
 /** Giữ thông báo hạn mức và thông báo từng khoản trong kế hoạch tháng khớp với tổng chi hiện tại: bắn khi tăng mức, hạ hoặc hủy khi giảm. */
 class AlertManager(private val context: Context, private val dao: AppDao, private val settings: Settings) {
     private val mutex = Mutex()
 
-    suspend fun evaluate(now: Long = System.currentTimeMillis()) = mutex.withLock {
+    suspend fun evaluate(now: Long = System.currentTimeMillis()) {
+        checkLimits(now)
+        TodayWidget.refresh(context) // Ô ngoài màn hình chính dựa vào đúng những gì vừa được tính lại.
+    }
+
+    private suspend fun checkLimits(now: Long) = mutex.withLock {
         val zone = ZoneId.systemDefault()
         // Khoản nghi là chuyển nội bộ được hoãn cảnh báo trong lúc chờ thông báo đối ứng.
         val budgets = dao.budgets()

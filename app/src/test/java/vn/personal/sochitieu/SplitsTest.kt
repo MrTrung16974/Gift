@@ -17,6 +17,7 @@ import vn.personal.sochitieu.domain.PeriodReport
 import vn.personal.sochitieu.domain.PlanIncome
 import vn.personal.sochitieu.domain.ReportBuilder
 import vn.personal.sochitieu.domain.ReportPeriod
+import vn.personal.sochitieu.domain.SplitMessage
 import vn.personal.sochitieu.domain.Splits
 import vn.personal.sochitieu.domain.TransferMatcher
 import vn.personal.sochitieu.domain.TxType
@@ -206,5 +207,189 @@ class SplitsTest {
         assertEquals(listOf(280_000L, 200_000L, 80_000L), listOf(net(null), net(Bank.MB), net(Bank.TIMO)))
         val lunch = tx(5, amount = 300_000, content = "an trua")
         assertEquals("chưa chia trước vẫn chọn được", listOf(5L), Splits.recentExpenses(paid(9, 100_000), listOf(lunch, lunch.copy(id = 6, reimbursed = 300_000))).map { it.id })
+    }
+
+    /** Ghi [changes] vào [rows] rồi sửa cho khớp, như Ledger.change. */
+    private fun applied(rows: List<TransactionEntity>, changes: List<TransactionEntity> = emptyList()): List<TransactionEntity> {
+        fun List<TransactionEntity>.with(new: List<TransactionEntity>) = map { t -> new.find { it.id == t.id } ?: t }
+        return rows.with(changes).let { it.with(Splits.repair(it)) }.also { assertTrue("chạy lại không đổi gì", Splits.repair(it).isEmpty()) }
+    }
+
+    private val food = tx(1, amount = 600_000, content = "lau", time = at("2026-12-22T19:00:00"))
+    private val beer = tx(2, Bank.TIMO, amount = 300_000, content = "bia", time = at("2026-12-22T20:00:00"))
+    private val taxi = tx(3, amount = 100_000, content = "taxi", time = at("2026-12-22T22:00:00"))
+    private fun List<TransactionEntity>.whole() = Splits.whole(Splits.groupOf(first { it.splitGroup != null }, this))
+    private fun List<TransactionEntity>.of(id: Long) = single { it.id == id }
+    private fun totals(tx: TransactionEntity) = listOf(tx.amount, tx.owed, tx.reimbursed)
+
+    @Test fun severalExpensesAreAddedUpAndSplitOnce() {
+        val rows = listOf(food, beer, taxi, paid(9, 250_000), paid(10, 250_000))
+        assertEquals("gần nhất trước", listOf(1L, 3L), Splits.joinable(beer, rows).map { it.id })
+        val joined = applied(rows, Splits.together(2, setOf(1, 3), 4, rows))
+        assertEquals(listOf(1_000_000L, 750_000L, 0L), totals(joined.whole()))
+        assertEquals(listOf(450_000L, 225_000L, 75_000L), (1L..3L).map { joined.of(it).owed })
+        assertEquals("gợi ý một lần cho cả nhóm", listOf(1L), Splits.worthAsking(rows[3], joined).map { it.id })
+        assertTrue("đang chia chung thì nhóm khác không lấy được", Splits.joinable(tx(7), joined).isEmpty())
+
+        // Gắn vào khoản nào trong nhóm cũng như nhau.
+        val back = applied(joined.map { if (it.id == 9L) it.copy(repaysId = 1) else if (it.id == 10L) it.copy(repaysId = 3) else it })
+        assertEquals(500_000L, back.sumOf(BudgetCalculator::spentOf))
+        assertEquals(listOf(300_000L, 150_000L, 50_000L), (1L..3L).map { back.of(it).reimbursed })
+        assertEquals(250_000L, back.sumOf(Splits::remaining))
+        assertEquals(listOf(true, true, false), Splits.paidShares(back.whole(), listOf(250_000, 250_000)))
+        assertEquals(0L, back.sumOf(ReportBuilder::incomeOf))
+
+        // Bỏ bớt, rồi chỉ còn một khoản.
+        val fewer = applied(back, Splits.together(2, setOf(3), 4, back))
+        assertEquals(listOf(400_000L, 300_000L, 500_000L), totals(fewer.whole()))
+        assertEquals("khoản bị bỏ lại là chi bình thường", listOf(600_000L, 0L, 0L), totals(fewer.of(1)))
+        assertEquals("trả dư", 100_000L, Splits.surplus(null, fewer))
+        val alone = applied(fewer, Splits.together(2, emptySet(), 2, fewer))
+        assertTrue(alone.all { it.splitGroup == null })
+        assertEquals(listOf(300_000L, 150_000L, 500_000L), totals(alone.of(2)))
+    }
+
+    @Test fun sharedSplitSurvivesEditsAndDeletes() {
+        val rows = listOf(food, beer, taxi, paid(9, 250_000).copy(repaysId = 1))
+        val joined = applied(rows, Splits.together(1, setOf(2, 3), 4, rows))
+
+        val deleted = applied(joined.filter { it.id != 1L }, Splits.without(1, joined))
+        assertEquals("chia đều lại phần còn lại", listOf(400_000L, 300_000L, 250_000L), totals(deleted.whole()))
+        assertEquals("tiền trả đi theo nhóm", 2L, deleted.of(9).repaysId)
+
+        val transfer = applied(joined.map { if (it.id == 1L) it.copy(type = TxType.TRANSFER) else it })
+        assertEquals(listOf(400_000L, 300_000L, 250_000L), totals(transfer.whole()))
+        assertEquals(null, transfer.of(1).splitGroup)
+
+        val undone = applied(joined.filter { it.id != 9L }.map { if (it.splitGroup != null) it.copy(people = 0, owed = 0) else it })
+        assertTrue("không chia nữa thì nhóm tan", undone.all { it.splitGroup == null })
+
+        val custom = applied(joined, Splits.spread(Splits.withShares(joined.whole(), listOf(500_000, 200_000))!!, Splits.groupOf(joined.of(1), joined)))
+        assertEquals(listOf(500_000L, 200_000L), Splits.sharesOf(custom.whole()))
+        val kept = applied(custom, Splits.together(1, setOf(2), 3, custom))
+        assertEquals("số nhập tay được giữ", listOf(500_000L, 200_000L), Splits.sharesOf(kept.whole()))
+        val small = applied(custom, Splits.together(3, setOf(2), 3, custom))
+        assertEquals("không còn đủ thì chia đều", listOf(134_000L, 134_000L), Splits.sharesOf(small.whole()))
+    }
+
+    @Test fun pickingExpensesInTheLedger() {
+        val other = listOf(tx(5, amount = 50_000), tx(6, amount = 70_000))
+        val rows = listOf(food, beer, taxi, paid(9, 250_000)) + other
+        assertEquals(setOf(1L, 2L), Splits.select(setOf(1), beer, rows))
+        assertEquals(setOf(1L), Splits.select(setOf(1, 2), beer, rows))
+        assertEquals("khoản thu", null, Splits.select(setOf(1), rows[3], rows))
+        assertEquals("cách quá xa", null, Splits.select(setOf(1), tx(7, time = at("2026-09-01T10:00:00")), rows + tx(7, time = at("2026-09-01T10:00:00"))))
+
+        val joined = applied(rows, Splits.together(1, setOf(2), 4, rows))
+        assertEquals("chọn cả nhóm", setOf(1L, 2L, 3L), Splits.select(setOf(3), joined.of(2), joined))
+        assertEquals("khoản đã chia chung đại diện", 1L, Splits.opener(setOf(1, 2, 5), joined)?.id)
+        val two = applied(joined, Splits.together(5, setOf(6), 2, joined))
+        assertEquals("hai nhóm khác nhau", null, Splits.select(setOf(1, 2), two.of(5), two))
+    }
+
+    @Test fun sharedSplitNeverLosesADong() {
+        val odd = listOf(tx(1, amount = 333_333), tx(2, amount = 77_777), tx(3, amount = 1))
+        val joined = applied(odd, Splits.together(1, setOf(2, 3), 3, odd))
+        for (sum in listOf(3L, 99_999L, 274_000L, 300_001L, 411_111L, 500_000L)) {
+            val all = applied(joined + paid(8, sum / 3).copy(repaysId = 2) + paid(9, sum - sum / 3).copy(repaysId = 1))
+            val whole = all.whole()
+            assertEquals(sum, whole.reimbursed)
+            assertEquals("còn chờ", Splits.remaining(whole), all.sumOf(Splits::remaining))
+            assertEquals("chi", BudgetCalculator.spentOf(whole), all.sumOf(BudgetCalculator::spentOf))
+            assertEquals("trả dư", (sum - 411_111).coerceAtLeast(0), Splits.surplus(null, all))
+        }
+    }
+
+    @Test fun sharedSplitAcrossTwoMonthsCountsEachRepaymentOnce() {
+        val rows = listOf(
+            food.copy(occurredAt = at("2026-12-31T22:00:00")), beer.copy(occurredAt = at("2027-01-01T01:00:00")),
+            paid(9, 450_000).copy(occurredAt = at("2027-01-02T10:00:00"), repaysId = 1),
+        )
+        val all = applied(rows, Splits.together(1, setOf(2), 2, rows))
+        fun carried(year: Int, month: Int) = Splits.carried(MonthCycle().range(YearMonth.of(year, month), ZONE), all)
+        // 300 nghìn làm giảm chi tháng 12 nhưng nhận ở tháng 1.
+        assertEquals(-300_000L to 300_000L, carried(2026, 12) to carried(2027, 1))
+    }
+
+    @Test fun namedPeoplePayTheirOwnShare() {
+        val named = dinner.copy(names = "Nam;Lan;An")
+        fun pay(id: Long, amount: Long, content: String, payer: String = "") = paid(id, amount, content = content).copy(repaysId = 1, payer = payer)
+        fun who(vararg incomes: TransactionEntity): List<Boolean> {
+            val all = applied(listOf(named) + incomes)
+            return Splits.paidBy(all.of(1), all.filter { it.repaysId == 1L })
+        }
+        assertEquals("theo tên trong nội dung", listOf(false, true, false), who(pay(2, 250_000, "NGUYEN THI LAN chuyen tien")))
+        assertEquals("'tien an' không phải bạn An, chưa biết thì không nhận cho ai", listOf(false, false, false), who(pay(2, 250_000, "tra tien an")))
+        assertEquals("người dùng chọn", listOf(false, false, true), who(pay(2, 250_000, "tra tien an", "An")))
+        assertEquals("chuyển gộp", listOf(true, false, true), who(pay(2, 500_000, "tra tien an", "Nam;An")))
+        assertEquals("trả thiếu", listOf(false, false, false), who(pay(2, 100_000, "Nam tra")))
+        assertEquals("trả thiếu rồi bù", listOf(true, false, false), who(pay(2, 100_000, "Nam tra"), pay(3, 150_000, "Nam tra not")))
+        assertEquals("đủ tổng", listOf(true, true, true), who(pay(2, 750_000, "tra het")))
+        val uneven = Splits.withShares(named, listOf(300_000, 200_000, 100_000))!!
+        assertEquals("đúng số của một người", listOf(1), Splits.payersOf(pay(2, 200_000, "ck"), uneven))
+
+        assertEquals("bớt người thì bỏ tên cuối", "Nam;Lan", Splits.repair(listOf(named.copy(people = 3, owed = 668_000))).single().names)
+        assertEquals("thôi chia", "", Splits.repair(listOf(named.copy(people = 0, owed = 0))).single().names)
+        assertEquals("gỡ ra thì bỏ người trả", "", Splits.repair(listOf(pay(2, 1, "x", "Nam"))).single().payer)
+        assertEquals(listOf("Lan", "Nam"), Splits.frequentNames(listOf(tx(1).copy(people = 3, names = "Nam;Lan"), tx(2).copy(people = 2, names = "Lan"))))
+        val newer = tx(5, amount = 1_000_000, time = at("2026-12-22T22:00:00")).copy(people = 4, owed = 750_000, names = "Hoa;Mai;Tu")
+        assertEquals("gợi ý bữa có tên người chuyển", 1L, Splits.waitingFor(paid(9, 250_000, content = "Nam tra"), listOf(named, newer)).first().id)
+    }
+
+    @Test fun messageListsExpensesSharesAndAccount() {
+        val rows = listOf(food, beer)
+        val joined = applied(rows, Splits.together(1, setOf(2), 3, rows)).map { it.copy(names = "Nam;Lan") }
+        assertEquals(
+            "Chia tiền 22/12, 3 người:\n- lau: 600.000 đ\n- bia: 300.000 đ\nTổng: 900.000 đ\nMỗi người: 300.000 đ\nCòn chờ: Lan\nChuyển khoản: MB 0123",
+            SplitMessage.of(joined, listOf(true, false), " MB 0123 ", ZONE),
+        )
+        val uneven = Splits.withShares(food.copy(people = 3, names = "Nam"), listOf(100_000, 200_000))!!
+        assertEquals("Chia tiền 22/12, 3 người:\n- lau: 600.000 đ\n- Nam: 100.000 đ (đã trả)\n- Người 3: 200.000 đ", SplitMessage.of(listOf(uneven), listOf(true, false), "", ZONE))
+    }
+
+    @Test fun onePaymentSettlesSeveralMeals() {
+        val first = tx(1, amount = 300_000, content = "lau", time = at("2026-12-20T19:00:00")).copy(people = 3, owed = 200_000, names = "Nam;Lan")
+        val second = tx(2, amount = 400_000, content = "bia", time = at("2026-12-21T19:00:00")).copy(people = 2, owed = 200_000, names = "nam")
+        val rows = applied(listOf(first, second, paid(9, 300_000, content = "NGUYEN VAN NAM ck"), paid(10, 300_000, content = "ck"), paid(11, 90_000, content = "Nam ck")))
+        assertEquals(listOf("nam" to 300_000L, "Lan" to 100_000L), Splits.debts(rows).map { it.name to it.total })
+        val debt = Splits.debts(rows).first()
+        assertEquals("nam", Splits.debtFor(rows.of(9), rows)?.name)
+        assertEquals("đúng tổng nợ", "nam", Splits.debtFor(rows.of(10), rows)?.name)
+        assertEquals("chỉ đủ một bữa", null, Splits.debtFor(rows.of(11), rows))
+        assertEquals("nam ơi, còn 2 khoản chưa chuyển nhé:\n- 20/12 lau: 100.000 đ\n- 21/12 bia: 200.000 đ\nTổng: 300.000 đ", SplitMessage.debt(debt, "", ZONE))
+
+        val done = applied(rows, listOf(Splits.settle(rows.of(9), debt)))
+        assertEquals(listOf(100_000L, 200_000L), listOf(done.of(1).reimbursed, done.of(2).reimbursed))
+        assertEquals(listOf("Lan" to 100_000L), Splits.debts(done).map { it.name to it.total })
+        assertEquals("tiền vào không đổi", 300_000L, Splits.pieces(done.of(9)).sumOf { it.amount })
+        assertEquals("không phải thu nhập", 390_000L, done.sumOf(ReportBuilder::incomeOf))
+        assertEquals(0L, Splits.surplus(null, done))
+
+        val some = applied(rows, listOf(Splits.settle(rows.of(9).copy(amount = 150_000), debt)))
+        assertEquals("trả thiếu: bữa cũ trước", listOf(100_000L, 50_000L), listOf(some.of(1).reimbursed, some.of(2).reimbursed))
+        assertEquals(150_000L, Splits.debts(some).first { it.name == "nam" }.total)
+        val more = applied(rows, listOf(Splits.settle(rows.of(9).copy(amount = 320_000), debt)))
+        assertEquals("trả dư vào bữa cuối", listOf(100_000L, 220_000L), listOf(more.of(1).reimbursed, more.of(2).reimbursed))
+
+        for (gone in listOf(1L, 2L)) {
+            val left = applied(done.filter { it.id != gone }, Splits.without(gone, done))
+            assertEquals("xóa một bữa: tiền dồn vào bữa còn lại", 300_000L, left.of(3 - gone).reimbursed)
+        }
+        assertTrue("đổi cả hai: lại là thu", applied(done.map { if (it.id < 3) it.copy(type = TxType.TRANSFER) else it }).of(9).let { it.repaysId == null && it.repayParts == "" && it.payer == "" })
+        // Gộp hai bữa sau khi đã trả thì không mất tiền.
+        val merged = applied(done, Splits.together(1, setOf(2), 3, done))
+        assertEquals(300_000L, merged.whole().reimbursed)
+        assertEquals("giảm số tiền nhận", 250_000L, applied(done.map { if (it.id == 9L) it.copy(amount = 250_000) else it }).let { it.of(1).reimbursed + it.of(2).reimbursed })
+    }
+
+    @Test fun oneTransferForMealsInTwoMonthsIsCountedOnce() {
+        val rows = applied(listOf(
+            tx(1, amount = 300_000, time = at("2026-12-20T19:00:00")).copy(people = 2, owed = 150_000, names = "Nam"),
+            tx(2, amount = 400_000, time = at("2027-01-02T19:00:00")).copy(people = 2, owed = 200_000, names = "Nam"),
+            paid(9, 350_000).copy(occurredAt = at("2027-01-03T10:00:00")),
+        ))
+        val done = applied(rows, listOf(Splits.settle(rows.of(9), Splits.debts(rows).single())))
+        fun carried(year: Int, month: Int) = Splits.carried(MonthCycle().range(YearMonth.of(year, month), ZONE), done)
+        assertEquals(-150_000L to 150_000L, carried(2026, 12) to carried(2027, 1))
     }
 }

@@ -75,22 +75,59 @@ class Ledger(
 
     /** @param people gồm cả mình; dưới 2 là thôi chia. Tiền đã gắn vẫn giữ. */
     suspend fun setSplit(id: Long, people: Int) = change {
-        val tx = dao.transaction(id)?.takeIf { it.type == TxType.EXPENSE } ?: return@change
         val count = if (people < 2) 0 else people
-        dao.update(tx.copy(people = count, owed = Splits.owed(tx.amount, count), shares = "", needsReview = false))
+        editSplit(id) { it.copy(people = count, owed = Splits.owed(it.amount, count), shares = "") }
+    }
+
+    /** Sửa cách chia của khoản [id], hoặc của cả nhóm nếu nó đang được chia chung. */
+    private suspend fun editSplit(id: Long, edit: (TransactionEntity) -> TransactionEntity?) {
+        val tx = dao.transaction(id)?.takeIf { it.type == TxType.EXPENSE } ?: return
+        val items = Splits.groupOf(tx, dao.splitTransactions())
+        edit(Splits.whole(items))?.let { whole -> Splits.spread(whole, items).forEach { dao.update(it.copy(needsReview = false)) } }
+    }
+
+    /** Cộng khoản [id] với các khoản [others] rồi chia chung cho [people] người; khoản không còn trong [others] thì tách ra. */
+    suspend fun splitTogether(id: Long, others: Set<Long>, people: Int) = change {
+        val all = (dao.splitTransactions() + (others + id).mapNotNull { dao.transaction(it) }).distinctBy { it.id }
+        Splits.together(id, others, people, all).forEach { dao.update(it) }
     }
 
     /** Chia không đều: [others] là số từng người khác phải trả, phần còn lại là của mình. Tiền đã gắn vẫn giữ. */
-    suspend fun setShares(id: Long, others: List<Long>) = change {
-        val tx = dao.transaction(id)?.takeIf { it.type == TxType.EXPENSE } ?: return@change
-        Splits.withShares(tx, others)?.let { dao.update(it.copy(needsReview = false)) }
+    suspend fun setShares(id: Long, others: List<Long>, names: List<String>) = change {
+        renamePayers(id, names)
+        editSplit(id) { Splits.withShares(it, others)?.copy(names = Splits.formatNames(names)) }
+    }
+
+    /** Đặt tên từng người, theo thứ tự Splits.sharesOf. */
+    suspend fun setNames(id: Long, names: List<String>) = change {
+        renamePayers(id, names)
+        editSplit(id) { it.copy(names = Splits.formatNames(names)) }
+    }
+
+    /** Đổi tên một người thì khoản đã chọn là của người đó đổi theo. */
+    private suspend fun renamePayers(id: Long, names: List<String>) {
+        val all = dao.splitTransactions()
+        val items = Splits.groupOf(all.find { it.id == id } ?: return, all)
+        val old = Splits.namesOf(Splits.whole(items))
+        if (old.size != names.size) return
+        val renamed = old.zip(names.map { it.trim() }).toMap()
+        val ids = Splits.receivedFor(items, all).map { it.id }.toSet()
+        all.filter { it.id in ids && it.payer.isNotEmpty() }.forEach { tx ->
+            // Trả cho nhiều bữa thì bữa khác có thể vẫn dùng tên cũ.
+            val payers = tx.payer.split(';').flatMap { listOfNotNull(renamed[it] ?: it, it.takeIf { tx.repayParts.isNotEmpty() }) }
+            dao.update(tx.copy(payer = Splits.formatNames(payers.filter { it.isNotEmpty() }.distinct())))
+        }
+    }
+
+    /** Khoản trả lại này là của ai; rỗng là để app tự đoán. */
+    suspend fun setPayer(incomeId: Long, names: List<String>) = change {
+        dao.transaction(incomeId)?.takeIf { it.repaysId != null }?.let { dao.update(it.copy(payer = Splits.formatNames(names))) }
         Unit
     }
 
     /** Sửa tay tổng số chờ nhận, hoặc thôi chờ phần còn lại. */
     suspend fun setOwed(id: Long, owed: Long) = change {
-        dao.transaction(id)?.takeIf { it.type == TxType.EXPENSE }?.let { dao.update(it.copy(owed = owed)) }
-        Unit
+        editSplit(id) { it.copy(owed = owed) }
     }
 
     /** Khoản tiền vào này là người khác trả lại cho [expenseId]; null là gỡ ra. */
@@ -99,16 +136,37 @@ class Ledger(
         if (expenseId != null && dao.transaction(expenseId)?.type != TxType.EXPENSE) return@change
         // Gỡ một khoản hoàn tiền nghĩa là thu nhập thật: ghi lại để không tự gắn nữa.
         val inPlan = if (expenseId == null && Refunds.isRefund(tx.content)) false else tx.inPlan
-        dao.update(tx.copy(repaysId = expenseId, inPlan = inPlan, needsReview = false))
+        dao.update(tx.copy(repaysId = expenseId, repayParts = "", payer = "", inPlan = inPlan, needsReview = false))
     }
 
-    suspend fun receiveCash(expenseId: Long, amount: Long, now: Long = System.currentTimeMillis()) = change {
+    private fun debtOf(name: String, all: List<TransactionEntity>) = Splits.debts(all).find { it.name.foldVietnamese() == name.foldVietnamese() }
+
+    /** Khoản tiền vào này là [name] trả cho mọi bữa còn nợ, bữa cũ trước. */
+    suspend fun settleDebt(name: String, incomeId: Long) = change {
+        val tx = dao.transaction(incomeId)?.takeIf { it.type == TxType.INCOME && it.repaysId == null } ?: return@change
+        debtOf(name, dao.splitTransactions())?.let { dao.update(Splits.settle(tx, it)) }
+        Unit
+    }
+
+    /** [name] trả tiền mặt hết mọi bữa còn nợ. */
+    suspend fun settleDebtInCash(name: String, now: Long = System.currentTimeMillis()) = change {
+        val debt = debtOf(name, dao.splitTransactions()) ?: return@change
+        val content = "Trả tiền mặt: ${debt.name}, ${debt.meals.size} khoản"
+        val cash = TransactionEntity(
+            bank = Bank.OTHER, direction = Direction.IN, type = TxType.INCOME, amount = debt.total, occurredAt = now, postedAt = now,
+            content = content, fingerprint = Deduplicator.fingerprint(Bank.OTHER, Direction.IN, debt.total, content),
+        )
+        dao.insert(Splits.settle(cash, debt))
+        Unit
+    }
+
+    suspend fun receiveCash(expenseId: Long, amount: Long, payer: String = "", now: Long = System.currentTimeMillis()) = change {
         val expense = dao.transaction(expenseId)?.takeIf { it.type == TxType.EXPENSE } ?: return@change
-        val content = "Trả tiền mặt: ${expense.content}".trim().trimEnd(':')
+        val content = "Trả tiền mặt: ${Splits.whole(Splits.groupOf(expense, dao.splitTransactions())).content}".trim().trimEnd(':')
         dao.insert(
             TransactionEntity(
                 bank = Bank.OTHER, direction = Direction.IN, type = TxType.INCOME, amount = amount, occurredAt = now, postedAt = now,
-                content = content, fingerprint = Deduplicator.fingerprint(Bank.OTHER, Direction.IN, amount, content), repaysId = expenseId,
+                content = content, fingerprint = Deduplicator.fingerprint(Bank.OTHER, Direction.IN, amount, content), repaysId = expenseId, payer = payer,
             ),
         )
         Unit
@@ -591,6 +649,7 @@ class Ledger(
         val updated = if (current.type == TxType.TRANSFER) {
             current.copy(occurredAt = occurredAt, content = cleanContent)
         } else {
+            val whole = Splits.whole(Splits.groupOf(current, dao.splitTransactions()))
             // Loại tiết kiệm đã chọn được giữ, trừ khi đổi chiều tiền.
             val nextType = if (direction == current.direction) current.type else Savings.typeOf(direction, cleanContent)
             current.copy(
@@ -598,8 +657,8 @@ class Ledger(
                 direction = direction,
                 type = nextType,
                 amount = amount,
-                // Chia đều thì tính lại theo số tiền mới; số nhập tay được giữ.
-                owed = Splits.owedAfter(current, amount),
+                // Chia đều thì tính lại theo số tiền mới; số nhập tay được giữ. Chia chung thì chỉ tổng của nhóm là quan trọng, repair phân lại.
+                owed = current.owed + Splits.owedAfter(whole, whole.amount - current.amount + amount) - whole.owed,
                 occurredAt = occurredAt,
                 content = cleanContent,
                 categoryId = if (nextType == TxType.EXPENSE) categoryId else null,
@@ -696,6 +755,7 @@ class Ledger(
     private suspend fun removeTransaction(id: Long): List<String> {
         val files = dao.receiptsOf(id).map { it.fileName }
         dao.deleteRejectedOf(id)
+        Splits.without(id, dao.splitTransactions()).forEach { dao.update(it) }
         dao.deleteTransaction(id)
         return files
     }

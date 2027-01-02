@@ -1,4 +1,8 @@
 <resources>
     <string name="app_name">Sổ Chi Tiêu</string>
     <string name="share_receipt">Ghi biên lai vào Sổ Chi Tiêu</string>
+    <string name="widget_today">Hôm nay còn tiêu được</string>
+    <string name="widget_description">Số tiền còn tiêu được hôm nay và nút ghi khoản chi</string>
+    <string name="widget_sample">250.000 đ</string>
+    <string name="widget_add">Ghi khoản chi</string>
 </resources>

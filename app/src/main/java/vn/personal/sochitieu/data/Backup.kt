@@ -46,7 +46,7 @@ data class BackupData(
     val monthStartDay: Int? = null,
     val monthStarts: Map<Int, String> = emptyMap(),
 ) {
-    companion object { const val VERSION = 16 }
+    companion object { const val VERSION = 19 }
 }
 
 @OptIn(ExperimentalSerializationApi::class)
@@ -77,6 +77,15 @@ class Backup(private val context: Context, private val db: AppDatabase, private 
             }
             val stream = context.contentResolver.openOutputStream(target, "wt") ?: throw BackupException("Không ghi được file.")
             stream.use { out -> zip.inputStream().use { BackupCrypto.encrypt(it, out, password) } }
+        }
+    }
+
+    /** Giải mã lại cả file vừa ghi để chắc chắn khôi phục được; không đụng tới dữ liệu. */
+    suspend fun verify(source: Uri, password: CharArray) = withContext(Dispatchers.IO) {
+        withTemp { file ->
+            val input = context.contentResolver.openInputStream(source) ?: throw BackupException("Không đọc lại được file vừa ghi.")
+            input.use { i -> file.outputStream().use { BackupCrypto.decrypt(i, it, password) } }
+            ZipFile(file).use { zip -> if (zip.getEntry(DATA) == null) throw BackupException("File sao lưu không có dữ liệu.") }
         }
     }
 

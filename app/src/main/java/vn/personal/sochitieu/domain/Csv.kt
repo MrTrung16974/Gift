@@ -28,7 +28,7 @@ object Csv {
                 t.linkedTransactionId?.toString().orEmpty(), if (t.needsReview) "Có" else "",
                 if (MonthlyBills.isPayment(t)) t.billId?.let(billNames::get).orEmpty() else "",
                 if (MonthlyBills.isPayment(t)) t.billMonth?.let { monthOf(it).toString() }.orEmpty() else "",
-                if (t.reimbursed > 0) t.reimbursed.toString() else "", t.repaysId?.toString().orEmpty(),
+                if (t.reimbursed > 0) t.reimbursed.toString() else "", Splits.pieces(t).mapNotNull { it.repaysId }.joinToString(" "),
             )
         }
         // BOM để Excel nhận đúng UTF-8.

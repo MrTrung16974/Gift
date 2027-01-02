@@ -27,7 +27,7 @@ interface AppDao {
      * mọi khoản được trả lại cùng tiền trả lại (có thể nằm ở hai tháng khác nhau, xem Splits.carried).
      */
     @Query("""SELECT * FROM transactions WHERE (occurredAt >= :from AND occurredAt < :until) OR billId IS NOT NULL OR inPlan IS NOT NULL
-        OR repaysId IS NOT NULL OR id IN (SELECT repaysId FROM transactions WHERE repaysId IS NOT NULL)""")
+        OR repaysId IS NOT NULL OR reimbursed > 0 OR splitGroup IS NOT NULL OR id IN (SELECT repaysId FROM transactions WHERE repaysId IS NOT NULL)""")
     suspend fun transactionsForAlerts(from: Long, until: Long): List<TransactionEntity>
     @Query("SELECT * FROM transactions WHERE type = 'INCOME' AND repaysId IS NULL AND inPlan IS NULL") suspend fun unmarkedIncome(): List<TransactionEntity>
     @Query("SELECT * FROM transactions WHERE categoryId IS NOT NULL AND categorySource = 'NONE' AND billId IS NULL") suspend fun unlabelledPicks(): List<TransactionEntity>
@@ -43,7 +43,7 @@ interface AppDao {
     suspend fun similar(bank: Bank, direction: Direction, amount: Long, from: Long, until: Long): List<TransactionEntity>
 
     /** Giao dịch có dính tới chia tiền với người khác. */
-    @Query("""SELECT * FROM transactions WHERE repaysId IS NOT NULL OR people > 0 OR owed > 0 OR reimbursed > 0
+    @Query("""SELECT * FROM transactions WHERE repaysId IS NOT NULL OR people > 0 OR owed > 0 OR reimbursed > 0 OR splitGroup IS NOT NULL
         OR id IN (SELECT repaysId FROM transactions WHERE repaysId IS NOT NULL)""")
     suspend fun splitTransactions(): List<TransactionEntity>
 

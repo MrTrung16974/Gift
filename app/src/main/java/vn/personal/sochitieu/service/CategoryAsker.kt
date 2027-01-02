@@ -50,11 +50,20 @@ class CategoryAsker(private val context: Context, private val dao: AppDao) {
     suspend fun askRepayment(id: Long, now: Long = System.currentTimeMillis()) {
         val tx = dao.transaction(id) ?: return
         if (now - tx.postedAt > MAX_AGE) return
-        val waiting = Splits.worthAsking(tx, dao.splitTransactions()).take(BUTTONS).ifEmpty { return }
+        val all = dao.splitTransactions()
+        val debt = Splits.debtFor(tx, all)
+        val waiting = Splits.worthAsking(tx, all).take(if (debt != null) BUTTONS - 1 else BUTTONS)
+        if (debt == null && waiting.isEmpty()) return
         val names = dao.categories().associate { it.id to it.name }
         val title = "Vừa nhận ${formatVnd(tx.amount)}, trả lại cho khoản nào?"
         val builder = Notifications.builder(context, Notifications.ASK, title, "${tx.content}\nKhông phải tiền trả lại: bỏ qua thông báo này.", "Mở ứng dụng để chọn khoản")
             .setContentIntent(openTx(id))
+        if (debt != null) {
+            val pick = Intent(context, CategoryPickReceiver::class.java).setData("sochitieu:debt/$id".toUri())
+                .putExtra(CategoryPickReceiver.TX, id).putExtra(CategoryPickReceiver.DEBT, debt.name)
+            // Người nợ có thể đổi giữa hai lần hỏi cùng một khoản.
+            builder.addAction(0, "${debt.name.take(14)} · ${debt.meals.size} bữa", PendingIntent.getBroadcast(context, 0, pick, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+        }
         waiting.forEach { expense ->
             val date = expense.occurredAt.toLocalDate(ZoneId.systemDefault())
             val pick = Intent(context, CategoryPickReceiver::class.java).setData("sochitieu:repay/$id/${expense.id}".toUri())
@@ -78,7 +87,7 @@ class CategoryAsker(private val context: Context, private val dao: AppDao) {
             .filter { it.id >= BASE_ID && it.notification.channelId == Notifications.ASK }
             .forEach {
                 val tx = dao.transaction((it.id - BASE_ID).toLong())
-                val asking = open(tx) || (tx?.type == TxType.INCOME && Splits.worthAsking(tx, dao.splitTransactions()).isNotEmpty())
+                val asking = open(tx) || (tx?.type == TxType.INCOME && dao.splitTransactions().let { Splits.worthAsking(tx, it).isNotEmpty() || Splits.debtFor(tx, it) != null })
                 if (!asking) NotificationManagerCompat.from(context).cancel(it.id)
             }
     }
@@ -99,11 +108,12 @@ class CategoryPickReceiver : BroadcastReceiver() {
         val tx = intent.getLongExtra(TX, 0)
         val category = intent.getLongExtra(CATEGORY, 0)
         val expense = intent.getLongExtra(EXPENSE, 0)
+        val debt = intent.getStringExtra(DEBT)
         val container = context.container
         val pending = goAsync()
         container.scope.launch {
             try {
-                if (expense != 0L) container.ledger.setRepays(tx, expense) else container.ledger.pickCategory(tx, category)
+                if (debt != null) container.ledger.settleDebt(debt, tx) else if (expense != 0L) container.ledger.setRepays(tx, expense) else container.ledger.pickCategory(tx, category)
             } catch (e: Exception) {
                 Log.e("CategoryPick", "Không lưu được danh mục", e)
             } finally {
@@ -112,5 +122,5 @@ class CategoryPickReceiver : BroadcastReceiver() {
         }
     }
 
-    companion object { const val TX = "tx"; const val CATEGORY = "category"; const val EXPENSE = "expense" }
+    companion object { const val TX = "tx"; const val CATEGORY = "category"; const val EXPENSE = "expense"; const val DEBT = "debt" }
 }

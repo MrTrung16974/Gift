@@ -80,6 +80,11 @@ class Settings(context: Context) {
         displayNameState.value = clean
     }
 
+    /** Tài khoản ghi trong tin nhắn nhờ trả tiền, người dùng tự nhập. */
+    var receiveAccount: String
+        get() = prefs.getString("receive_account", "").orEmpty()
+        set(value) = prefs.edit { putString("receive_account", value.trim().take(120)) }
+
     private fun readCycle(prefix: String) = MonthCycle(
         prefs.getInt("${prefix}month_start_day", 1).coerceIn(1, 31),
         prefs.getStringSet("${prefix}month_starts", null).orEmpty().associate { it.substringBefore('=').toInt() to LocalDate.parse(it.substringAfter('=')) },

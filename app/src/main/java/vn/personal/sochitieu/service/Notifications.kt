@@ -22,6 +22,7 @@ object Notifications {
     const val ASK = "category_ask"
     const val REPORT_ID = 1
     const val REDACTED_ID = 2
+    const val BACKUP_ID = 3
 
     fun createChannels(context: Context) {
         context.getSystemService(NotificationManager::class.java).createNotificationChannels(

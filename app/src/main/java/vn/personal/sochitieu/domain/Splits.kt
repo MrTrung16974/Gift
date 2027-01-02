@@ -1,10 +1,14 @@
 package vn.personal.sochitieu.domain
 
 import vn.personal.sochitieu.data.TransactionEntity
+import kotlin.math.abs
 
 /**
  * Khoản mình trả trước rồi chia cho nhiều người. Khoản chi giữ số đã trả ([TransactionEntity.amount]);
  * mỗi khoản tiền vào được gắn với nó ([TransactionEntity.repaysId]) làm phần chi giảm đi, và không tính là thu nhập.
+ *
+ * Nhiều khoản chi có thể cộng lại để chia chung ([TransactionEntity.splitGroup]): chúng được xem như một khoản ([whole]) khi chia,
+ * nhận tiền và gợi ý; số chờ và số đã nhận được phân về từng khoản theo tỷ lệ, nên báo cáo theo mục, theo tháng vẫn đúng.
  */
 object Splits {
     private const val ROUND = 1_000L
@@ -36,6 +40,229 @@ object Splits {
     fun owedAfter(tx: TransactionEntity, amount: Long): Long =
         if (customShares(tx).isEmpty() && tx.owed == owed(tx.amount, tx.people)) owed(amount, tx.people) else tx.owed
 
+    /** Tên từng người theo thứ tự [sharesOf], "" là chưa đặt tên. */
+    fun namesOf(tx: TransactionEntity): List<String> = tx.names.split(';').let { all -> List((tx.people - 1).coerceAtLeast(0)) { all.getOrElse(it) { "" } } }
+
+    fun formatNames(names: List<String>): String = names.joinToString(";") { it.replace(';', ' ').trim() }.trimEnd(';')
+
+    /** Những người hay chia cùng, nhiều lần nhất trước. */
+    fun frequentNames(all: List<TransactionEntity>): List<String> = all.filter { it.names.isNotEmpty() && it.type == TxType.EXPENSE }
+        .distinctBy { it.splitGroup ?: it.id }.sortedByDescending { it.occurredAt }.flatMap(::namesOf).filter { it.isNotEmpty() }
+        .groupBy { it.foldVietnamese() }.values.sortedByDescending { it.size }.map { it.first() }
+
+    /** Tên trùng với chữ hay gặp trong nội dung chuyển tiền ("tra tien an") thì không đoán theo nội dung. */
+    private val COMMON_WORDS = setOf("AN", "ANH", "BA", "BAN", "CHI", "EM", "HAI", "ME", "TIEN")
+
+    private fun mentioned(income: TransactionEntity, names: List<String>): List<Int> {
+        val text = "${income.content} ${income.payee}".foldVietnamese()
+        return names.indices.filter { i -> names[i].foldVietnamese().let { it.isNotEmpty() && it !in COMMON_WORDS && containsWord(text, it) } }
+    }
+
+    /**
+     * [income] là của ai trong [tx] (vị trí theo [namesOf]): người dùng đã chọn, không thì một người có tên trong nội dung,
+     * không thì người duy nhất phải trả đúng số đó. Rỗng là chưa biết.
+     */
+    fun payersOf(income: TransactionEntity, tx: TransactionEntity): List<Int> {
+        val names = namesOf(tx)
+        val chosen = income.payer.split(';').filter { it.isNotEmpty() }
+        names.indices.filter { names[it] in chosen }.ifEmpty { null }?.let { return it }
+        mentioned(income, names).singleOrNull()?.let { return listOf(it) }
+        return if (names.size == 1) listOf(0) else listOfNotNull(sharesOf(tx).withIndex().filter { it.value == income.amount }.singleOrNull()?.index)
+    }
+
+    private fun partsOf(income: TransactionEntity): List<Pair<Long, Long>> = income.repayParts.split(';').mapNotNull { part ->
+        val id = part.substringBefore(':').toLongOrNull()
+        val amount = part.substringAfter(':', "").toLongOrNull()
+        if (id != null && amount != null && amount > 0) id to amount else null
+    }
+
+    /** Tách một khoản tiền vào thành phần trả cho từng khoản chi; các phần cộng lại luôn bằng số tiền đã nhận. */
+    fun pieces(income: TransactionEntity): List<TransactionEntity> {
+        if (income.repaysId == null || income.repayParts.isEmpty()) return listOf(income)
+        var left = income.amount
+        val parts = partsOf(income).mapNotNull { (id, amount) ->
+            val part = minOf(amount, left)
+            left -= part
+            income.copy(repaysId = id, amount = part, repayParts = "").takeIf { part > 0 }
+        }
+        return if (left > 0) listOf(income.copy(amount = left, repayParts = "")) + parts else parts
+    }
+
+    /** Các khoản (hoặc phần của khoản) tiền vào đã gắn với [items]. */
+    fun receivedFor(items: List<TransactionEntity>, all: List<TransactionEntity>): List<TransactionEntity> {
+        val ids = items.map { it.id }.toSet()
+        return all.filter { it.repaysId != null }.flatMap(::pieces).filter { it.repaysId in ids }
+    }
+
+    /** Đổi khoản chi mà [income] trả theo [move]; null là khoản chi không còn, phần của nó dồn vào khoản còn lại. */
+    private fun retarget(income: TransactionEntity, move: (Long) -> Long?): TransactionEntity {
+        if (income.repaysId == null) return income
+        val parts = partsOf(income).mapNotNull { (id, amount) -> move(id)?.let { it to amount } }
+        val main = move(income.repaysId) ?: parts.firstOrNull()?.first
+        val rest = parts.filter { it.first != main }.groupBy({ it.first }, { it.second }).map { (id, amounts) -> "$id:${amounts.sum()}" }
+        return income.copy(repaysId = main, repayParts = if (main == null) "" else rest.joinToString(";"))
+    }
+
+    /** Một bữa (hoặc nhóm khoản chia chung, xem [whole]) mà một người còn thiếu [left]; [name] là tên đã đặt ở bữa đó. */
+    class Owing(val tx: TransactionEntity, val name: String, val left: Long)
+
+    /** Mọi bữa một người còn nợ, cũ nhất trước. */
+    class Debt(val meals: List<Owing>) {
+        val name = meals.last().name
+        val total = meals.sumOf { it.left }
+    }
+
+    /** Ai còn nợ bao nhiêu, gom theo tên, nợ nhiều nhất trước. */
+    fun debts(all: List<TransactionEntity>): List<Debt> {
+        val waiting = wholes(all).filter { remaining(it) > 0 && it.names.isNotEmpty() }.ifEmpty { return emptyList() }
+        val received = all.filter { it.repaysId != null }.flatMap(::pieces).groupBy { it.repaysId }
+        return waiting.sortedWith(ORDER).flatMap { tx ->
+            val names = namesOf(tx)
+            leftOf(tx, groupOf(tx, all).flatMap { received[it.id].orEmpty() }).mapIndexedNotNull { i, left -> if (left > 0 && names[i].isNotEmpty()) Owing(tx, names[i], left) else null }
+        }.groupBy { it.name.foldVietnamese() }.values.map(::Debt).sortedByDescending { it.total }
+    }
+
+    /** Ghi [income] là tiền trả cho các bữa trong [debt], bữa cũ trước; trả dư thì tính vào bữa cuối được trả. */
+    fun settle(income: TransactionEntity, debt: Debt): TransactionEntity {
+        var left = income.amount
+        val paid = debt.meals.mapNotNull { meal -> minOf(left, meal.left).also { left -= it }.takeIf { it > 0 }?.let { meal.tx.id to it } }
+        if (paid.isEmpty()) return income
+        return income.copy(
+            repaysId = paid.last().first, repayParts = paid.dropLast(1).joinToString(";") { (id, amount) -> "$id:$amount" },
+            payer = formatNames(debt.meals.map { it.name }.distinct()), needsReview = false,
+        )
+    }
+
+    /** [income] có vẻ là một người trả nhiều bữa một lần: có tên người đó, hoặc đúng tổng số nợ của chỉ một người. */
+    fun debtFor(income: TransactionEntity, all: List<TransactionEntity>): Debt? {
+        if (income.type != TxType.INCOME || income.repaysId != null || PlanIncome.isSalary(income.content)) return null
+        val options = debts(all).filter { debt -> debt.meals.size > 1 && income.amount > debt.meals.maxOf { it.left } && income.amount <= debt.total * 12 / 10 }
+        return options.filter { mentioned(income, listOf(it.name)).isNotEmpty() }.singleOrNull() ?: options.filter { it.total == income.amount }.singleOrNull()
+    }
+
+    /** Ai đã trả đủ. Có tên thì tính theo người trả ([payersOf]), không tự nhận là của ai khi chưa biết; chưa đặt tên ai thì như [paidShares]. */
+    fun paidBy(tx: TransactionEntity, received: List<TransactionEntity>): List<Boolean> {
+        val names = namesOf(tx)
+        if (names.all { it.isEmpty() } || remaining(tx) == 0L) return paidShares(tx, received.map { it.amount })
+        return leftOf(tx, received).map { it == 0L }
+    }
+
+    /** Mỗi người còn thiếu bao nhiêu, theo thứ tự [sharesOf]; dùng khi đã đặt tên và còn chờ tiền. */
+    private fun leftOf(tx: TransactionEntity, received: List<TransactionEntity>): List<Long> {
+        val names = namesOf(tx)
+        val shares = sharesOf(tx)
+        val credit = LongArray(shares.size)
+        val unknown = mutableListOf<Long>()
+        for (income in received) {
+            val payers = payersOf(income, tx).filter { it in shares.indices }
+            if (payers.isEmpty()) unknown += income.amount
+            var left = income.amount
+            payers.forEachIndexed { k, i ->
+                val part = if (k == payers.lastIndex) left else minOf(left, (shares[i] - credit[i]).coerceAtLeast(0))
+                credit[i] += part
+                left -= part
+            }
+        }
+        val left = shares.indices.map { (shares[it] - credit[it]).coerceAtLeast(0) }.toMutableList()
+        // Tiền chưa rõ của ai chỉ tính cho người chưa đặt tên.
+        for (i in shares.indices) if (left[i] > 0 && names[i].isEmpty() && unknown.remove(shares[i])) left[i] = 0
+        return left
+    }
+
+    private val ORDER = compareBy<TransactionEntity>({ it.occurredAt }, { it.id })
+
+    /** Các khoản chi được chia chung với [tx], cũ nhất trước, gồm cả nó; chia riêng thì chỉ có nó. */
+    fun groupOf(tx: TransactionEntity, all: List<TransactionEntity>): List<TransactionEntity> =
+        if (tx.splitGroup == null) listOf(tx)
+        else all.filter { it.splitGroup == tx.splitGroup && it.type == TxType.EXPENSE }.sortedWith(ORDER).ifEmpty { listOf(tx) }
+
+    /** Cộng [items] (không rỗng, từ [groupOf]) thành một khoản; mang id của khoản đầu nên gắn tiền trả lại vào đó là gắn cho cả nhóm. */
+    fun whole(items: List<TransactionEntity>): TransactionEntity = items.singleOrNull() ?: items.first().copy(
+        amount = items.sumOf { it.amount }, owed = items.sumOf { it.owed }, reimbursed = items.sumOf { it.reimbursed },
+        content = "${items.first().content} và ${items.size - 1} khoản khác",
+    )
+
+    /** Mỗi nhóm chia chung chỉ còn một khoản. */
+    private fun wholes(all: List<TransactionEntity>): List<TransactionEntity> {
+        val groups = all.filter { it.splitGroup != null && it.type == TxType.EXPENSE }.groupBy { it.splitGroup }.mapValues { whole(it.value.sortedWith(ORDER)) }
+        if (groups.isEmpty()) return all
+        return all.mapNotNull { tx -> if (tx.splitGroup == null || tx.type != TxType.EXPENSE) tx else groups[tx.splitGroup]?.takeIf { it.id == tx.id } }
+    }
+
+    /** Chia [total] theo tỷ lệ [weights], cộng lại đúng bằng [total]; không phần nào vượt [weights] khi [total] không vượt tổng của chúng. */
+    private fun allot(total: Long, weights: List<Long>): List<Long> {
+        val sum = weights.sum()
+        if (sum <= 0) return weights.map { 0 }
+        var upTo = 0L
+        var given = 0L
+        return weights.map { w ->
+            upTo += w
+            val next = (total.toBigInteger() * upTo.toBigInteger() / sum.toBigInteger()).toLong()
+            (next - given).also { given = next }
+        }
+    }
+
+    /** Phân số đã nhận về từng khoản: đủ phần đang chờ trước, rồi tới phần còn lại; trả dư thì dồn vào khoản đầu. */
+    private fun allotReceived(received: Long, items: List<TransactionEntity>): List<Long> {
+        val owed = items.map { it.owed }
+        if (received <= owed.sum()) return allot(received, owed)
+        val used = minOf(received, items.sumOf { it.amount })
+        val more = allot(used - owed.sum(), items.map { it.amount - it.owed })
+        return owed.indices.map { owed[it] + more[it] + if (it == 0) received - used else 0 }
+    }
+
+    /** Ghi cách chia của [whole] xuống từng khoản. */
+    fun spread(whole: TransactionEntity, items: List<TransactionEntity>): List<TransactionEntity> {
+        val owed = allot(whole.owed.coerceIn(0, items.sumOf { it.amount }), items.map { it.amount })
+        return items.mapIndexed { i, tx -> tx.copy(people = whole.people, shares = whole.shares, names = whole.names, owed = owed[i]) }
+    }
+
+    /** Cách chia khi nhóm [whole] có tổng mới [amount]: số nhập tay cho từng người được giữ nếu còn hợp lệ, không thì chia đều. */
+    fun planned(whole: TransactionEntity, amount: Long, people: Int): TransactionEntity {
+        val custom = customShares(whole)
+        return if (custom.isNotEmpty() && custom.size + 1 == people && custom.sum() <= amount) whole.copy(amount = amount, owed = custom.sum())
+        else whole.copy(amount = amount, people = people, owed = owed(amount, people), shares = "")
+    }
+
+    /** Các khoản có thể cộng chung với [tx], gần lúc đó nhất trước; khoản đang chia chung ở nhóm khác thì không. */
+    fun joinable(tx: TransactionEntity, all: List<TransactionEntity>): List<TransactionEntity> = all.filter {
+        it.id != tx.id && it.type == TxType.EXPENSE && it.transferState != TransferState.PENDING &&
+            if (it.splitGroup != null) it.splitGroup == tx.splitGroup else it.reimbursed < it.amount && abs(it.occurredAt - tx.occurredAt) <= Refunds.LOOK_BACK
+    }.sortedBy { abs(it.occurredAt - tx.occurredAt) }
+
+    /** Khoản đại diện cho các khoản đang chọn trong sổ: khoản đã chia chung trước, rồi cũ nhất. */
+    fun opener(picked: Set<Long>, all: List<TransactionEntity>): TransactionEntity? =
+        all.filter { it.id in picked && it.type == TxType.EXPENSE }.sortedWith(ORDER).let { rows -> rows.find { it.splitGroup != null } ?: rows.firstOrNull() }
+
+    /** Chọn hoặc bỏ chọn [tx] trong sổ; chọn một khoản đang chia chung là chọn cả nhóm. null khi không chia chung được với các khoản đã chọn. */
+    fun select(picked: Set<Long>, tx: TransactionEntity, all: List<TransactionEntity>): Set<Long>? {
+        if (tx.id in picked) return picked - tx.id
+        if (tx.type != TxType.EXPENSE || tx.transferState == TransferState.PENDING) return null
+        val next = picked + groupOf(tx, all).map { it.id }
+        val opener = opener(next, all) ?: return null
+        return next.takeIf { joinable(opener, all).map { it.id }.containsAll(next - opener.id) }
+    }
+
+    /**
+     * Chia chung khoản [id] với các khoản [others] cho [people] người. Khoản bị bỏ khỏi nhóm thì thôi chia, tiền đã gắn vào nó ở lại với nhóm.
+     * @return những giao dịch phải ghi lại, trước khi [repair].
+     */
+    fun together(id: Long, others: Set<Long>, people: Int, all: List<TransactionEntity>): List<TransactionEntity> {
+        val tx = all.find { it.id == id && it.type == TxType.EXPENSE } ?: return emptyList()
+        val before = groupOf(tx, all)
+        val items = (listOf(tx) + joinable(tx, all).filter { it.id in others }).sortedWith(ORDER)
+        val kept = items.map { it.id }.toSet()
+        val removed = before.filter { it.id !in kept }
+        val removedIds = removed.map { it.id }.toSet()
+        return spread(planned(whole(before), items.sumOf { it.amount }, people), items).map { it.copy(splitGroup = if (items.size > 1) id else null, needsReview = false) } +
+            removed.map { it.copy(splitGroup = null, people = 0, owed = 0, shares = "", names = "") } +
+            all.map { income -> retarget(income) { if (it in removedIds) id else it } }.zip(all).filter { (new, old) -> new != old }.map { it.first }
+    }
+
+    /** Những gì phải ghi lại khi xóa giao dịch [id]: phần còn lại của nhóm chia lại, tiền trả lại chuyển sang khoản còn lại. */
+    fun without(id: Long, all: List<TransactionEntity>): List<TransactionEntity> =
+        repair(all.map { if (it.id == id) it.copy(type = TxType.TRANSFER) else it }).filter { it.id != id }
+
     /**
      * Phần nào của [sharesOf] đã có người chuyển đúng số đó; mỗi khoản nhận chỉ tính cho một người. Nhận đủ tổng thì ai cũng đã trả.
      * Ai cũng trả số như nhau thì đếm theo tổng đã nhận, vì một người có thể chuyển gộp cho nhiều người.
@@ -58,26 +285,30 @@ object Splits {
 
     /** Các khoản đang chờ mà [income] có thể là tiền trả lại: khớp số tiền trước, rồi gần nhất. */
     fun waitingFor(income: TransactionEntity, all: List<TransactionEntity>): List<TransactionEntity> =
-        all.filter { remaining(it) > 0 && it.occurredAt <= income.occurredAt + DAY }
-            .sortedWith(compareByDescending<TransactionEntity> { looksLike(income.amount, it) }.thenByDescending { it.occurredAt })
+        wholes(all).filter { remaining(it) > 0 && it.occurredAt <= income.occurredAt + DAY }
+            .sortedWith(compareByDescending<TransactionEntity> { mentioned(income, namesOf(it)).isNotEmpty() }.thenByDescending { looksLike(income.amount, it) }.thenByDescending { it.occurredAt })
 
     /** Để chọn tay khi khoản chi chưa được chia trước: các khoản chi 45 ngày gần đây chưa được trả hết, mới nhất trước. */
     fun recentExpenses(income: TransactionEntity, all: List<TransactionEntity>): List<TransactionEntity> =
-        all.filter { it.type == TxType.EXPENSE && it.reimbursed < it.amount && income.occurredAt - it.occurredAt in -DAY..Refunds.LOOK_BACK }
+        wholes(all).filter { it.type == TxType.EXPENSE && it.reimbursed < it.amount && income.occurredAt - it.occurredAt in -DAY..Refunds.LOOK_BACK }
             .sortedByDescending { it.occurredAt }
 
-    /** Một khoản tiền trả lại: [applied] làm khoản chi giảm, [surplus] là phần không có khoản chi nào để trừ. */
-    private class Returned(val income: TransactionEntity, val expense: TransactionEntity?, val applied: Long, val surplus: Long)
+    /** Một khoản tiền trả lại: [applied] làm từng khoản chi giảm bao nhiêu, [surplus] là phần không có khoản chi nào để trừ. */
+    private class Returned(val income: TransactionEntity, val applied: List<Pair<TransactionEntity, Long>>, val surplus: Long)
 
     private fun returned(all: List<TransactionEntity>): List<Returned> {
         val expenses = all.filter { it.type == TxType.EXPENSE }.associateBy { it.id }
-        val room = mutableMapOf<Long, Long>()
-        return all.filter { isRepayment(it) && !it.needsReview }.sortedWith(compareBy({ it.occurredAt }, { it.id })).mapNotNull { tx ->
-            if (tx.repaysId == null) return@mapNotNull Returned(tx, null, 0, tx.amount)
+        val groups = expenses.values.filter { it.splitGroup != null }.groupBy { it.splitGroup }.mapValues { it.value.sortedWith(ORDER) }
+        val soFar = mutableMapOf<Long, Long>()
+        return all.filter { isRepayment(it) && !it.needsReview }.sortedWith(ORDER).flatMap(::pieces).mapNotNull { tx ->
+            if (tx.repaysId == null) return@mapNotNull Returned(tx, emptyList(), tx.amount)
             val expense = expenses[tx.repaysId] ?: return@mapNotNull null
-            val applied = minOf(tx.amount, room[expense.id] ?: expense.amount)
-            room[expense.id] = (room[expense.id] ?: expense.amount) - applied
-            Returned(tx, expense, applied, tx.amount - applied)
+            val items = groups[expense.splitGroup] ?: listOf(expense)
+            val before = soFar[items.first().id] ?: 0
+            soFar[items.first().id] = before + tx.amount
+            val (old, new) = listOf(before, before + tx.amount).map { sum -> allotReceived(sum, items).mapIndexed { i, part -> minOf(part, items[i].amount) } }
+            val applied = items.mapIndexed { i, item -> item to new[i] - old[i] }
+            Returned(tx, applied, tx.amount - applied.sumOf { it.second })
         }
     }
 
@@ -92,9 +323,10 @@ object Splits {
      */
     fun carried(range: TimeRange, all: List<TransactionEntity>, at: (TransactionEntity) -> Long = { it.occurredAt }): Long = returned(all).sumOf { r ->
         val received = r.income.occurredAt in range
-        val applied = if (r.expense == null || r.expense.needsReview) 0 else r.applied
-        val reduces = r.expense != null && at(r.expense) in range
-        (if (received) r.surplus else 0) + (if (received && !reduces) applied else if (reduces && !received) -applied else 0)
+        (if (received) r.surplus else 0) + r.applied.filterNot { it.first.needsReview }.sumOf { (expense, applied) ->
+            val reduces = at(expense) in range
+            if (received && !reduces) applied else if (reduces && !received) -applied else 0
+        }
     }
 
     /** Các khoản tiền vào có thể là người khác trả cho [expense]. */
@@ -114,18 +346,37 @@ object Splits {
      * @return những giao dịch phải ghi lại.
      */
     fun repair(txs: List<TransactionEntity>): List<TransactionEntity> {
-        val expenses = txs.filter { it.type == TxType.EXPENSE }.map { it.id }.toSet()
-        val linked = txs.map { if (it.repaysId != null && (it.type != TxType.INCOME || it.repaysId !in expenses)) it.copy(repaysId = null) else it }
-        val paid = linked.filter { it.repaysId != null }.groupBy { it.repaysId }.mapValues { (_, list) -> list.sumOf { it.amount } }
-        val fixed = linked.map {
-            if (it.id !in expenses) it.copy(people = 0, owed = 0, reimbursed = 0, shares = "")
-            else {
-                val owed = it.owed.coerceIn(0, it.amount)
-                // Tổng đã bị sửa khác đi (sửa số tiền, thôi chờ) thì không còn biết ai nợ bao nhiêu.
-                it.copy(owed = owed, reimbursed = paid[it.id] ?: 0, shares = if (customShares(it).sum() == owed) it.shares else "")
-            }
+        val (grouped, single) = txs.partition { it.splitGroup != null }
+        /** Khoản đã rời nhóm (đổi loại, ghép nội bộ) → một khoản còn lại, để tiền trả lại đi theo nhóm. */
+        val movedTo = mutableMapOf<Long, Long>()
+        val groups = single.filter { it.type == TxType.EXPENSE }.map { listOf(it) } + grouped.groupBy { it.splitGroup }.values.mapNotNull { rows ->
+            val items = rows.filter { it.type == TxType.EXPENSE }.sortedWith(ORDER).ifEmpty { return@mapNotNull null }
+            (rows - items.toSet()).forEach { movedTo[it.id] = items.first().id }
+            val before = whole(rows.sortedWith(ORDER))
+            val amount = items.sumOf { it.amount }
+            val now = if (items.size == rows.size) before else before.copy(amount = amount, owed = owedAfter(before, amount))
+            val key = if (items.size < 2) null else items.find { it.id == it.splitGroup }?.id ?: items.first().id
+            spread(now, items).map { it.copy(splitGroup = key) }
         }
-        return fixed.zip(txs).filter { (new, old) -> new != old }.map { it.first }
+        val expenses = groups.flatten().map { it.id }.toSet()
+        val linked = txs.map { tx ->
+            val next = retarget(tx) { id -> (movedTo[id] ?: id).takeIf { tx.type == TxType.INCOME && it in expenses } }
+            if (next.repaysId == null) next.copy(payer = "", repayParts = "") else next
+        }
+        val paid = linked.filter { it.repaysId != null }.flatMap(::pieces).groupBy { it.repaysId }.mapValues { (_, list) -> list.sumOf { it.amount } }
+        val fixed = groups.flatMap { items ->
+            val spread = spread(whole(items), items)
+            val owed = spread.sumOf { it.owed }
+            val received = items.sumOf { paid[it.id] ?: 0 }
+            val parts = allotReceived(received, spread)
+            val apart = owed == 0L && received == 0L && items.first().people < 2
+            spread.mapIndexed { i, tx ->
+                // Tổng đã bị sửa khác đi (sửa số tiền, thôi chờ) thì không còn biết ai nợ bao nhiêu.
+                tx.copy(names = formatNames(namesOf(tx)), reimbursed = parts[i], shares = if (customShares(tx).sum() == owed) tx.shares else "", splitGroup = if (apart) null else tx.splitGroup)
+            }
+        }.associateBy { it.id }
+        return linked.map { fixed[it.id] ?: it.copy(people = 0, owed = 0, reimbursed = 0, shares = "", names = "", splitGroup = null) }
+            .zip(txs).filter { (new, old) -> new != old }.map { it.first }
     }
 
     private const val DAY = 86_400_000L
