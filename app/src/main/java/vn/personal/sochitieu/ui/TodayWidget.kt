@@ -6,10 +6,12 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.view.View
 import android.widget.RemoteViews
 import kotlinx.coroutines.launch
 import vn.personal.sochitieu.R
 import vn.personal.sochitieu.container
+import vn.personal.sochitieu.data.AccentTheme
 import vn.personal.sochitieu.domain.BudgetCalculator
 import vn.personal.sochitieu.domain.BudgetPeriod
 import vn.personal.sochitieu.domain.TodayMoney
@@ -17,7 +19,7 @@ import vn.personal.sochitieu.domain.formatVnd
 import java.time.LocalDate
 import java.time.ZoneId
 
-/** Ô ngoài màn hình chính: hôm nay còn tiêu được bao nhiêu và nút ghi nhanh. */
+/** Ô ngoài màn hình chính: hôm nay còn tiêu được bao nhiêu, thanh tiến độ trong ngày và nút ghi nhanh. */
 class TodayWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         val pending = goAsync()
@@ -41,26 +43,47 @@ class TodayWidget : AppWidgetProvider() {
             val money = TodayMoney.of(
                 c.dao.transactionsForAlerts(month.start, month.end), c.dao.budgets(), c.dao.planGroups(), c.dao.categories(), c.dao.bills(), today, zone, cycle,
             )
-            manager.updateAppWidget(component(context), views(context, money, c.settings.hideAmounts.value))
+            manager.updateAppWidget(
+                component(context),
+                views(context, money, c.settings.hideAmounts.value, c.settings.accentTheme.value),
+            )
         }
 
-        private fun views(context: Context, money: TodayMoney, hidden: Boolean): RemoteViews {
+        private fun backgroundFor(accent: AccentTheme, over: Boolean): Int = when {
+            over -> R.drawable.widget_over
+            accent == AccentTheme.EMERALD -> R.drawable.widget_bg_emerald
+            accent == AccentTheme.AMETHYST -> R.drawable.widget_bg_amethyst
+            accent == AccentTheme.AMBER -> R.drawable.widget_bg_amber
+            accent == AccentTheme.ROSE -> R.drawable.widget_bg_rose
+            else -> R.drawable.widget_background
+        }
+
+        private fun views(context: Context, money: TodayMoney, hidden: Boolean, accent: AccentTheme): RemoteViews {
             fun vnd(amount: Long) = if (hidden) HIDDEN else formatVnd(amount)
             val left = money.left
+            val limit = money.limit
+            val over = left != null && left < 0
             val (title, amount) = when {
                 left == null -> "Hôm nay đã chi" to money.spent
-                left < 0 -> "Hôm nay đã tiêu quá" to -left
+                over -> "Hôm nay đã tiêu quá" to -left
                 else -> "Hôm nay còn tiêu được" to left
             }
             val detail = listOfNotNull(
                 if (left != null) "Đã chi ${vnd(money.spent)}" else null,
                 money.monthLeft?.let { if (it >= 0) "Tháng còn ${vnd(it)}" else "Tháng thiếu ${vnd(-it)}" },
             ).joinToString(" · ").ifEmpty { "Đặt hạn mức ngày để biết còn bao nhiêu" }
+            val showProgress = !hidden && limit != null && limit > 0
+            val pct = if (showProgress) {
+                val raw = ((money.spent * 100) / limit!!).toInt().coerceIn(0, 100)
+                if (money.spent > 0) raw.coerceAtLeast(4) else 0
+            } else 0
             return RemoteViews(context.packageName, R.layout.widget_today).apply {
                 setTextViewText(R.id.widget_title, title)
                 setTextViewText(R.id.widget_amount, vnd(amount))
                 setTextViewText(R.id.widget_detail, detail)
-                setInt(R.id.widget_root, "setBackgroundResource", if (left != null && left < 0) R.drawable.widget_over else R.drawable.widget_background)
+                setViewVisibility(R.id.widget_progress, if (showProgress) View.VISIBLE else View.GONE)
+                if (showProgress) setProgressBar(R.id.widget_progress, 100, pct, false)
+                setInt(R.id.widget_root, "setBackgroundResource", backgroundFor(accent, over))
                 setOnClickPendingIntent(R.id.widget_root, open(context, newEntry = false))
                 setOnClickPendingIntent(R.id.widget_add, open(context, newEntry = true))
             }

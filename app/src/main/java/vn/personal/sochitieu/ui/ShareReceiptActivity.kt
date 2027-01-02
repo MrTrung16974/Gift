@@ -7,7 +7,6 @@ import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
-import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -104,7 +103,6 @@ class ShareReceiptActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (container.settings.hasPin) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         shared = imageFrom(intent)
         if (shared == null) {
             toast("Không nhận được ảnh biên lai.")

@@ -58,7 +58,8 @@ class App : Application() {
             container.ledger.labelOldCategories()
             container.ledger.matchRefunds()
             container.alerts.evaluate()
-            container.settings.hideAmounts.drop(1).collect { TodayWidget.refresh(this@App) }
+            container.scope.launch { container.settings.hideAmounts.drop(1).collect { TodayWidget.refresh(this@App) } }
+            container.scope.launch { container.settings.accentTheme.drop(1).collect { TodayWidget.refresh(this@App) } }
         }
     }
 }

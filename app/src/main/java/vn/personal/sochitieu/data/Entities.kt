@@ -69,6 +69,15 @@ data class TransactionEntity(
     @ColumnInfo(defaultValue = "") val payer: String = "",
     /** Một lần chuyển trả cho nhiều bữa: phần của các khoản chi khác [repaysId], dạng "id:số tiền;…"; còn lại là của [repaysId]. Xem Splits.pieces. */
     @ColumnInfo(defaultValue = "") val repayParts: String = "",
+    /**
+     * Tiền người khác đã trả cho cùng bữa, dạng "vị trí trong [names]:số tiền:nội dung;…". Không phải tiền của mình nên không nằm trong
+     * [amount] và không được tính là chi; chỉ dùng để chia. Giống nhau ở mọi khoản chia chung. Xem Splits.extrasOf.
+     */
+    @ColumnInfo(defaultValue = "") val extras: String = "",
+    /** Khi có [extras] hoặc [solo] và chia không đều: phần từng người khác phải chịu, dạng "số tiền;…"; trống = chia đều. Xem Splits.portionsOf. */
+    @ColumnInfo(defaultValue = "") val portions: String = "",
+    /** Số mình tự chịu riêng, trừ ra trước rồi phần còn lại mới chia đều (có cả mình). Giống nhau ở mọi khoản chia chung. */
+    @ColumnInfo(defaultValue = "0") val solo: Long = 0,
 )
 
 /** Khoản phải đóng hàng tháng: tiền nhà, điện, trả góp... Tháng lưu theo YearMonth.toIndex(). */

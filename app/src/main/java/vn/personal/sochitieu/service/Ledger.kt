@@ -75,8 +75,7 @@ class Ledger(
 
     /** @param people gồm cả mình; dưới 2 là thôi chia. Tiền đã gắn vẫn giữ. */
     suspend fun setSplit(id: Long, people: Int) = change {
-        val count = if (people < 2) 0 else people
-        editSplit(id) { it.copy(people = count, owed = Splits.owed(it.amount, count), shares = "") }
+        editSplit(id) { Splits.split(it, people) }
     }
 
     /** Sửa cách chia của khoản [id], hoặc của cả nhóm nếu nó đang được chia chung. */
@@ -86,16 +85,39 @@ class Ledger(
         edit(Splits.whole(items))?.let { whole -> Splits.spread(whole, items).forEach { dao.update(it.copy(needsReview = false)) } }
     }
 
-    /** Cộng khoản [id] với các khoản [others] rồi chia chung cho [people] người; khoản không còn trong [others] thì tách ra. */
-    suspend fun splitTogether(id: Long, others: Set<Long>, people: Int) = change {
-        val all = (dao.splitTransactions() + (others + id).mapNotNull { dao.transaction(it) }).distinctBy { it.id }
-        Splits.together(id, others, people, all).forEach { dao.update(it) }
+    /** Mình chịu riêng [amount], phần còn lại chia đều; 0 là bỏ. */
+    suspend fun setSolo(id: Long, amount: Long) = change {
+        editSplit(id) { Splits.planned(Splits.withSolo(it, amount), it.amount, it.people) }
     }
 
-    /** Chia không đều: [others] là số từng người khác phải trả, phần còn lại là của mình. Tiền đã gắn vẫn giữ. */
-    suspend fun setShares(id: Long, others: List<Long>, names: List<String>) = change {
+    /** Tiền mặt mình đã trả cho bữa nhưng chưa ghi vào sổ. */
+    data class Cash(val amount: Long, val label: String)
+
+    /**
+     * Cộng khoản [id] với các khoản [others] rồi chia chung; khoản không còn trong [others] thì tách ra.
+     * @param draft cách chia đang sửa: số người, tên, tiền người khác trả. @param cash được ghi thành khoản chi thật rồi cộng vào nhóm.
+     */
+    suspend fun splitTogether(id: Long, others: Set<Long>, draft: TransactionEntity, cash: List<Cash> = emptyList()) = change {
+        val opener = dao.transaction(id)?.takeIf { it.type == TxType.EXPENSE } ?: return@change
+        val added = cash.map { item ->
+            val tx = categorized(
+                TransactionEntity(
+                    bank = Bank.OTHER, direction = Direction.OUT, type = TxType.EXPENSE, amount = item.amount, occurredAt = opener.occurredAt, postedAt = System.currentTimeMillis(),
+                    content = item.label, fingerprint = Deduplicator.fingerprint(Bank.OTHER, Direction.OUT, item.amount, item.label),
+                ),
+            )
+            // Không đoán được thì theo mục của bữa; không phải người dùng tự chọn nên app không học theo.
+            dao.insert(if (tx.categoryId == null && opener.categoryId != null) tx.copy(categoryId = opener.categoryId, categorySource = CategorySource.KEYWORD) else tx)
+        }
+        val joined = others + added
+        val all = (dao.splitTransactions() + (joined + id).mapNotNull { dao.transaction(it) }).distinctBy { it.id }
+        Splits.together(id, joined, draft.people, all, draft).forEach { dao.update(it) }
+    }
+
+    /** Chia không đều: [others] là phần từng người khác, phần còn lại là của mình; [origins] xem Splits.reseated. Tiền đã gắn vẫn giữ. */
+    suspend fun setShares(id: Long, others: List<Long>, names: List<String>, origins: List<Int?>) = change {
         renamePayers(id, names)
-        editSplit(id) { Splits.withShares(it, others)?.copy(names = Splits.formatNames(names)) }
+        editSplit(id) { Splits.withShares(Splits.reseated(it, origins, names), others) }
     }
 
     /** Đặt tên từng người, theo thứ tự Splits.sharesOf. */
@@ -127,7 +149,7 @@ class Ledger(
 
     /** Sửa tay tổng số chờ nhận, hoặc thôi chờ phần còn lại. */
     suspend fun setOwed(id: Long, owed: Long) = change {
-        editSplit(id) { it.copy(owed = owed) }
+        editSplit(id) { it.copy(owed = owed, shares = if (Splits.isSettled(it)) "" else it.shares) }
     }
 
     /** Khoản tiền vào này là người khác trả lại cho [expenseId]; null là gỡ ra. */

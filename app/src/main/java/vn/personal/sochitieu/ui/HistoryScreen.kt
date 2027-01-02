@@ -867,8 +867,8 @@ fun HistoryScreen(modifier: Modifier, onOpenBills: () -> Unit = {}, onOpenReport
     }
 
     if (splitting) Splits.opener(selection, txs)?.let { opener ->
-        TogetherSheet(opener, Splits.groupOf(opener, txs), txs, { splitting = false }, selection) { others, people ->
-            scope.launch { c.ledger.splitTogether(opener.id, others, people) }
+        TogetherSheet(opener, Splits.groupOf(opener, txs), txs, { splitting = false }, selection) { others, draft, cash ->
+            scope.launch { c.ledger.splitTogether(opener.id, others, draft, cash) }
             splitting = false
             selection = emptySet()
             openId = opener.id // Để đặt tên và nhắn mọi người ngay.

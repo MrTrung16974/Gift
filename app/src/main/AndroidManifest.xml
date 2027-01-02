@@ -8,6 +8,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <queries>
+        <!-- Nút gửi tin nhắn chia tiền chỉ hiện khi máy có app này. -->
+        <package android:name="com.zing.zalo" />
+        <package android:name="com.facebook.orca" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

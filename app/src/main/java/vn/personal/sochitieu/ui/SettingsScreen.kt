@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -71,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.work.ExistingWorkPolicy
@@ -331,7 +334,7 @@ private fun Root(open: (Page) -> Unit) {
                     icon = AppIcons.Wallet,
                     onClick = { AppWidgetManager.getInstance(context).requestPinAppWidget(TodayWidget.component(context), null, null) },
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    StatusPill("Thêm", MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -398,7 +401,7 @@ private fun Root(open: (Page) -> Unit) {
     GlassCard {
         SettingRow(
             title = "Khóa ứng dụng bằng mã PIN",
-            detail = "Chặn chụp màn hình & ẩn ở đa nhiệm. Quên PIN cần cài lại và khôi phục từ bản sao lưu.",
+            detail = "Hỏi mã khi mở app & ẩn nội dung ở đa nhiệm. Quên PIN cần cài lại và khôi phục từ bản sao lưu.",
             icon = AppIcons.ShieldLock,
         ) {
             Switch(hasPin, { on ->
@@ -408,7 +411,7 @@ private fun Root(open: (Page) -> Unit) {
                     settings.setPin(null)
                     hasPin = false
                     biometric = false
-                    activity?.updateSecureFlag()
+                    activity?.updateRecentsPrivacy()
                 }
             })
         }
@@ -438,12 +441,25 @@ private fun Root(open: (Page) -> Unit) {
             detail = when {
                 autoBackup.folder == null -> "Chưa bật tự sao lưu · mất máy là mất sổ"
                 autoBackup.error != null -> "Lần tự sao lưu gần nhất bị lỗi · chạm để sửa"
-                else -> "Tự sao lưu mỗi tuần · gần nhất ${backupDay(autoBackup.lastAt)}"
+                autoBackup.lastAt > 0 -> "Tự sao lưu mỗi tuần · gần nhất ${backupDay(autoBackup.lastAt)}"
+                else -> "Tự sao lưu mỗi tuần · đang bật"
             },
             icon = AppIcons.BackupCloud,
+            iconTint = when {
+                autoBackup.error != null -> palette.critical
+                autoBackup.folder != null -> palette.income
+                else -> MaterialTheme.colorScheme.primary
+            },
             onClick = { open(Page.BACKUP) },
         ) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                when {
+                    autoBackup.error != null -> StatusPill("Lỗi", palette.critical, background = palette.criticalContainer)
+                    autoBackup.folder != null -> StatusPill("Tự động", palette.income, background = palette.incomeContainer, icon = AppIcons.Check)
+                    else -> StatusPill("Tắt", MaterialTheme.colorScheme.onSurfaceVariant, background = MaterialTheme.colorScheme.surfaceContainerHigh)
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 
@@ -518,7 +534,7 @@ private fun Root(open: (Page) -> Unit) {
             hasPin = true
             biometric = settings.biometricEnabled
             settingPin = false
-            activity?.updateSecureFlag()
+            activity?.updateRecentsPrivacy()
             context.toast("Đã bật khóa ứng dụng.")
         }
     }
@@ -1060,26 +1076,103 @@ private fun AutoBackupCard(busy: Boolean, run: (String, suspend () -> Unit) -> U
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SettingRow(
                 title = "Tự sao lưu mỗi tuần",
-                detail = if (auto.folder == null) "Chọn thư mục và đặt mật khẩu một lần, app tự làm phần còn lại" else "Vào ${auto.folderName} · giữ ${BackupSchedule.KEEP} bản mới nhất",
+                detail = if (auto.folder == null) "Chọn thư mục và đặt mật khẩu một lần, app tự làm phần còn lại" else "Thư mục ${auto.folderName} · giữ ${BackupSchedule.KEEP} bản mới nhất",
                 icon = AppIcons.ShieldLock,
+                iconTint = when {
+                    auto.error != null -> palette.critical
+                    auto.folder != null -> palette.income
+                    else -> MaterialTheme.colorScheme.primary
+                },
             ) {
                 Switch(auto.folder != null, { on -> if (on) choose() else turningOff = true }, enabled = !busy)
             }
             if (auto.folder != null) {
-                Text(
-                    auto.error ?: if (auto.lastAt > 0) "Bản gần nhất: ${backupDay(auto.lastAt)}, đã kiểm tra mở lại được." else "Đang tạo bản đầu tiên…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (auto.error != null) palette.expense else palette.income,
-                )
+                val hasError = auto.error != null
+                val ready = !hasError && auto.lastAt > 0
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = when {
+                        hasError -> palette.criticalContainer.copy(alpha = if (palette.isDark) 0.55f else 0.78f)
+                        ready -> palette.incomeContainer.copy(alpha = if (palette.isDark) 0.36f else 0.55f)
+                        else -> MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        when {
+                            hasError -> palette.critical.copy(alpha = 0.4f)
+                            ready -> palette.income.copy(alpha = 0.3f)
+                            else -> palette.cardBorder
+                        },
+                    ),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        when {
+                            hasError -> Icon(AppIcons.AlertTriangle, null, tint = palette.critical, modifier = Modifier.size(18.dp))
+                            ready -> Icon(AppIcons.Check, null, tint = palette.income, modifier = Modifier.size(18.dp))
+                            else -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                when {
+                                    hasError -> auto.error!!
+                                    ready -> "Bản gần nhất: ${backupDay(auto.lastAt)}"
+                                    else -> "Đang tạo bản sao lưu đầu tiên…"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (hasError) palette.critical else if (ready) palette.income else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            if (ready) {
+                                Text(
+                                    "Đã kiểm tra giải mã & mở lại được.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(::choose, Modifier.weight(1f).height(46.dp), enabled = !busy, shape = RoundedCornerShape(14.dp)) { Text("Đổi chỗ lưu") }
+                    OutlinedButton(
+                        onClick = ::choose,
+                        modifier = Modifier.weight(1f).height(46.dp),
+                        enabled = !busy,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    ) {
+                        Icon(AppIcons.DocumentText, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Đổi thư mục", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     FilledTonalButton(
-                        { run("Đã tạo bản sao lưu.") { c.autoBackup.runNow()?.let { throw BackupException(it) } } },
-                        Modifier.weight(1f).height(46.dp), enabled = !busy, shape = RoundedCornerShape(14.dp),
-                    ) { Text("Sao lưu ngay") }
+                        onClick = { run("Đã tạo bản sao lưu.") { c.autoBackup.runNow()?.let { throw BackupException(it) } } },
+                        modifier = Modifier.weight(1f).height(46.dp),
+                        enabled = !busy,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    ) {
+                        Icon(AppIcons.BackupCloud, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Sao lưu ngay", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
-            Hint("File nằm trong máy này. Thỉnh thoảng chép một bản lên Drive hoặc máy tính để mất điện thoại vẫn còn sổ.")
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, palette.cardBorder),
+            ) {
+                Text(
+                    "File nằm trong máy này. Thỉnh thoảng chép một bản lên Drive hoặc máy tính để mất điện thoại vẫn còn sổ.",
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 

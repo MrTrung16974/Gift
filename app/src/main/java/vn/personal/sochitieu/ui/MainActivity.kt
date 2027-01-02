@@ -12,8 +12,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -103,7 +103,7 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) readRequest(intent)
-        updateSecureFlag()
+        updateRecentsPrivacy()
         addShortcut()
         setContent {
             val settings = container.settings
@@ -152,10 +152,9 @@ class MainActivity : FragmentActivity() {
         if (!isChangingConfigurations && !AppLock.awaitingResult) AppLock.locked = true
     }
 
-    /** Khi bật khóa, nội dung cũng không hiện ở màn hình đa nhiệm và không chụp màn hình được. */
-    fun updateSecureFlag() {
-        val flag = WindowManager.LayoutParams.FLAG_SECURE
-        if (container.settings.hasPin) window.addFlags(flag) else window.clearFlags(flag)
+    /** Khi bật khóa, nội dung không hiện ở màn hình đa nhiệm; chụp màn hình thì vẫn được. Android 12 trở xuống không tách riêng được hai việc này. */
+    fun updateRecentsPrivacy() {
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!container.settings.hasPin)
     }
 }
 
