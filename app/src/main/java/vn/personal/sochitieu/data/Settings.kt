@@ -85,6 +85,11 @@ class Settings(context: Context) {
         get() = prefs.getString("receive_account", "").orEmpty()
         set(value) = prefs.edit { putString("receive_account", value.trim().take(120)) }
 
+    /** Nội dung mã QR nhận tiền của người dùng; trống là chưa có. */
+    var receiveQr: String
+        get() = prefs.getString("receive_qr", "").orEmpty()
+        set(value) = prefs.edit { putString("receive_qr", value) }
+
     private fun readCycle(prefix: String) = MonthCycle(
         prefs.getInt("${prefix}month_start_day", 1).coerceIn(1, 31),
         prefs.getStringSet("${prefix}month_starts", null).orEmpty().associate { it.substringBefore('=').toInt() to LocalDate.parse(it.substringAfter('=')) },

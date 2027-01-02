@@ -1620,6 +1620,8 @@ internal fun TransactionDetailSheet(
                             )
                         }
                     }
+                    val meal = remember(tx, all) { Splits.groupOf(tx, all).size }
+                    if (meal > 1) Hint("Bữa này gộp $meal khoản: chọn ở đây là áp dụng cho cả $meal.", Modifier.padding(top = 8.dp))
                     SimilarOffer(tx, all, categories, picked)
                     if (tx.payee.isNotEmpty()) Hint("Người nhận: ${tx.payee.replace("|", " · ")}", Modifier.padding(top = 8.dp))
                     if (tx.categorySource == CategorySource.KEYWORD && tx.billId == null) Hint("Tự xếp theo từ khóa.", Modifier.padding(top = 4.dp))

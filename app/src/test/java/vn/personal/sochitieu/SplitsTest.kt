@@ -340,11 +340,19 @@ class SplitsTest {
         val rows = listOf(food, beer)
         val joined = applied(rows, Splits.together(1, setOf(2), 3, rows)).map { it.copy(names = "Nam;Lan") }
         assertEquals(
-            "Chia tiền 22/12, 3 người\n\nCác khoản:\n- lau: 600.000 đ (mình trả)\n- bia: 300.000 đ (mình trả)\nTổng: 900.000 đ\n\nMỗi người: 300.000 đ\nPhần của mình: 300.000 đ\nCần chuyển:\n- Nam: 300.000 đ (đã chuyển)\n- Lan: 300.000 đ\n\nChuyển khoản: MB 0123",
+            "Chia tiền 22/12 (3 người)\n• lau: 600.000 đ\n• bia: 300.000 đ\nTổng: 900.000 đ · mỗi người 300.000 đ\n\nCần chuyển:\n• Nam: 300.000 đ ✓\n• Lan: 300.000 đ\n\nChuyển khoản: MB 0123",
             SplitMessage.of(joined, listOf(true, false), " MB 0123 ", ZONE),
         )
+        assertEquals(
+            "Chia tiền 22/12 (3 người) · tổng 900.000 đ\n• Nam: 300.000 đ ✓\n• Lan: 300.000 đ\n\nChuyển khoản: MB 0123",
+            SplitMessage.of(joined, listOf(true, false), "MB 0123", ZONE, SplitMessage.Style.SHORT),
+        )
+        assertEquals(
+            "Nhắc chia tiền 22/12:\n• Lan: 300.000 đ\n\nChuyển khoản: MB 0123",
+            SplitMessage.of(joined, listOf(true, false), "MB 0123", ZONE, SplitMessage.Style.UNPAID_ONLY),
+        )
         val uneven = Splits.withShares(food.copy(people = 3, names = "Nam"), listOf(100_000, 200_000))!!
-        assertEquals("Chia tiền 22/12, 3 người\n\nCác khoản:\n- lau: 600.000 đ (mình trả)\n\nPhần của mình: 300.000 đ\nCần chuyển:\n- Nam: 100.000 đ (đã chuyển)\n- 1 người khác: 200.000 đ", SplitMessage.of(listOf(uneven), listOf(true, false), "", ZONE))
+        assertEquals("Chia tiền 22/12 (3 người)\n• lau: 600.000 đ\n\nPhần của mình: 300.000 đ\nCần chuyển:\n• Nam: 100.000 đ ✓\n• 1 người khác: 200.000 đ", SplitMessage.of(listOf(uneven), listOf(true, false), "", ZONE))
     }
 
     @Test fun onePaymentSettlesSeveralMeals() {
@@ -356,7 +364,8 @@ class SplitsTest {
         assertEquals("nam", Splits.debtFor(rows.of(9), rows)?.name)
         assertEquals("đúng tổng nợ", "nam", Splits.debtFor(rows.of(10), rows)?.name)
         assertEquals("chỉ đủ một bữa", null, Splits.debtFor(rows.of(11), rows))
-        assertEquals("nam ơi, còn 2 khoản chưa chuyển nhé:\n- 20/12 lau: 100.000 đ\n- 21/12 bia: 200.000 đ\nTổng: 300.000 đ", SplitMessage.debt(debt, "", ZONE))
+        assertEquals("Nam ơi, mình gửi lại 2 khoản chia tiền nhé:\n• 20/12 · lau: 100.000 đ\n• 21/12 · bia: 200.000 đ\nTổng: 300.000 đ", SplitMessage.debt(debt, "", ZONE))
+        assertEquals("Lan ơi, mình gửi lại khoản chia tiền 20/12 nhé:\n• lau: 100.000 đ\n\nChuyển khoản: MB 1", SplitMessage.debt(Splits.debts(rows).last(), "MB 1", ZONE))
 
         val done = applied(rows, listOf(Splits.settle(rows.of(9), debt)))
         assertEquals(listOf(100_000L, 200_000L), listOf(done.of(1).reimbursed, done.of(2).reimbursed))
@@ -429,8 +438,8 @@ class SplitsTest {
         assertEquals(listOf(0L, 234_000L, 234_000L, 234_000L, 68_000L), Splits.sharesOf(tx))
         assertEquals("ai cũng trả như nhau", listOf(0L, 234_000L, 234_000L, 234_000L, 234_000L), Splits.givenBy(tx))
         val text = SplitMessage.of(listOf(tx), List(5) { false }, "", ZONE)
-        assertTrue(text, text.endsWith("- Nam: không phải chuyển (đã trả hộ 400.000 đ)\n- 3 người khác, mỗi người: 234.000 đ cho mình\n- 1 người khác: 234.000 đ, gồm 68.000 đ cho mình và 166.000 đ cho Nam"))
-        assertTrue("chưa đặt tên ai", SplitMessage.of(listOf(dinner), List(3) { false }, "", ZONE).endsWith("Mỗi người: 250.000 đ\nPhần của mình: 250.000 đ\nCần chuyển:\n- Mỗi người: 250.000 đ"))
+        assertTrue(text, text.endsWith("• Nam: không cần chuyển (đã trả hộ 400.000 đ, nhận lại 166.000 đ)\n• 3 người khác: 234.000 đ/người → mình\n• 1 người khác: 234.000 đ (68.000 đ → mình + 166.000 đ → Nam)"))
+        assertEquals("chưa đặt tên ai", "Chia tiền 22/12 (4 người)\n• an toi: 1.000.000 đ\n→ Mỗi người: 250.000 đ", SplitMessage.of(listOf(dinner), List(3) { false }, "", ZONE))
     }
 
     @Test fun peopleAndPortionsFollowWhoPaid() {
@@ -466,7 +475,7 @@ class SplitsTest {
         assertEquals("chịu hết", 0L, Splits.planned(Splits.withSolo(tx, 900_000), 600_000, 4).owed)
         assertEquals("bỏ phần riêng", listOf(150_000L, 150_000L, 150_000L), Splits.sharesOf(Splits.planned(Splits.withSolo(tx, 0), 600_000, 4)))
         assertEquals(
-            "Chia tiền 22/12, 4 người\n\nCác khoản:\n- lau: 600.000 đ (mình trả)\nMình trả riêng 200.000 đ, còn 400.000 đ chia đều 4 người\n\nMỗi người: 100.000 đ\nPhần của mình: 300.000 đ (gồm 200.000 đ trả riêng)\nCần chuyển:\n- Nam: 100.000 đ\n- Lan: 100.000 đ\n- Hà: 100.000 đ",
+            "Chia tiền 22/12 (4 người)\n• lau: 600.000 đ\n(Mình chịu riêng 200.000 đ · chia đều 400.000 đ → mỗi người 100.000 đ)\n\nPhần của mình: 300.000 đ\nCần chuyển:\n• Nam: 100.000 đ\n• Lan: 100.000 đ\n• Hà: 100.000 đ",
             SplitMessage.of(listOf(tx), listOf(false, false, false), "", ZONE),
         )
         // Cùng lúc Nam trả 200: cả bữa 800, trừ riêng 200, mỗi người 150.
@@ -486,8 +495,8 @@ class SplitsTest {
         assertEquals("cả bữa 1,2 triệu, mỗi người 400", listOf(100_000L, 400_000L), Splits.sharesOf(joined.whole()))
         assertEquals(joined.of(1).extras, joined.of(2).extras)
         assertEquals(
-            "Chia tiền 22/12, 3 người\n\nCác khoản:\n- lau: 600.000 đ (mình trả)\n- bia: 300.000 đ (mình trả)\n- karaoke: 300.000 đ (Nam trả)\nTổng: 1.200.000 đ\n\nMỗi người: 400.000 đ\nPhần của mình: 400.000 đ\nCần chuyển:\n" +
-                "- Nam: 100.000 đ cho mình (đã trả hộ 300.000 đ)\n- Lan: 400.000 đ cho mình (đã chuyển)\n\nChuyển khoản: MB 1",
+            "Chia tiền 22/12 (3 người)\n• lau: 600.000 đ (mình trả)\n• bia: 300.000 đ (mình trả)\n• karaoke: 300.000 đ (Nam trả)\nTổng: 1.200.000 đ · mỗi người 400.000 đ\n\nCần chuyển:\n" +
+                "• Nam: 100.000 đ → mình (đã trả hộ 300.000 đ)\n• Lan: 400.000 đ → mình ✓\n\nChuyển khoản: MB 1",
             SplitMessage.of(Splits.groupOf(joined.of(1), joined), listOf(false, true), "MB 1", ZONE),
         )
         val left = applied(joined.filter { it.id != 2L }, Splits.without(2, joined)).of(1)

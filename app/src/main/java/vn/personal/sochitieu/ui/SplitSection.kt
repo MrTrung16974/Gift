@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -36,6 +37,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -59,7 +62,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,7 +73,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -77,6 +85,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import vn.personal.sochitieu.data.TransactionEntity
 import vn.personal.sochitieu.domain.PlanIncome
@@ -237,7 +247,21 @@ fun SplitCard(opened: TransactionEntity, all: List<TransactionEntity>) = GlassCa
         c.scope.launch { c.ledger.setNames(tx.id, it) }
         naming = false
     }
-    if (messaging) MessageSheet("Nhắn mọi người trả tiền", { SplitMessage.of(items, paid, it, ZoneId.systemDefault()) }) { messaging = false }
+    if (messaging) {
+        val zone = ZoneId.systemDefault()
+        val modes = buildList<Pair<String, (String) -> String>> {
+            add("Đầy đủ" to { acct -> SplitMessage.of(items, paid, acct, zone, SplitMessage.Style.FULL) })
+            add("Gọn" to { acct -> SplitMessage.of(items, paid, acct, zone, SplitMessage.Style.SHORT) })
+            if (left > 0 && unpaid in 1 until shares.size) {
+                add("Chưa trả ($unpaid)" to { acct -> SplitMessage.of(items, paid, acct, zone, SplitMessage.Style.UNPAID_ONLY) })
+            }
+        }
+        MessageSheet(
+            title = if (left > 0) "Nhắn mọi người trả tiền" else "Gửi bảng chia cho nhóm",
+            template = modes.first().second,
+            modes = modes,
+        ) { messaging = false }
+    }
     assigning?.let { income ->
         PayerDialog(income, names, shares, Splits.payersOf(income, tx), { assigning = null }) {
             c.scope.launch { c.ledger.setPayer(income.id, it) }
@@ -247,6 +271,7 @@ fun SplitCard(opened: TransactionEntity, all: List<TransactionEntity>) = GlassCa
     person?.takeIf { it in shares.indices }?.let { i ->
         val displayName = names[i].ifEmpty { "Người ${i + 2}" }
         val shareAmount = shares[i]
+        val otherMoves = if (settledPlan) Splits.transfers(tx).filter { it.from == i && it.to != null } else emptyList()
         AlertDialog(
             onDismissRequest = { person = null },
             shape = RoundedCornerShape(24.dp),
@@ -269,6 +294,20 @@ fun SplitCard(opened: TransactionEntity, all: List<TransactionEntity>) = GlassCa
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (otherMoves.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, palette.cardBorder),
+                        ) {
+                            Text(
+                                "Ngoài ra cần đưa ${otherMoves.joinToString(", ") { "${nameOf(names, it.to!!)} ${formatVnd(it.amount)}" }}. App chỉ theo dõi phần đưa cho bạn.",
+                                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     Hint("Chọn cách ghi nhận cho $displayName:")
                     Button(
                         onClick = {
@@ -519,11 +558,13 @@ fun SplitCard(opened: TransactionEntity, all: List<TransactionEntity>) = GlassCa
                         shownIndices.forEach { i ->
                             val toOthers = moves.filter { it.from == i && it.to != null }
                             val added = extras.filter { it.payer == i }.sumOf { it.amount }
+                            val onlyPaysOther = toOthers.isNotEmpty() && shares[i] == 0L
                             PersonLine(
                                 name = names[i].ifEmpty { "Người ${i + 2}" },
                                 avatar = initialOf(names[i], i + 2),
                                 amount = given[i],
-                                paid = paid[i],
+                                paid = if (onlyPaysOther) null else paid[i],
+                                zeroTag = if (given[i] == 0L && added > 0) "Đã góp" else null,
                                 status = when {
                                     toOthers.isNotEmpty() -> listOfNotNull(
                                         if (shares[i] > 0) "${if (paid[i]) "Đã đưa" else "Đưa"} bạn ${formatVnd(shares[i])}" else null,
@@ -668,6 +709,17 @@ fun SplitCard(opened: TransactionEntity, all: List<TransactionEntity>) = GlassCa
                     Spacer(Modifier.width(6.dp))
                     Text("Nhận tiền mặt", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+            }
+        } else if (elsewhere.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            FilledTonalButton(
+                onClick = { messaging = true },
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Icon(AppIcons.Send, null, Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Gửi bảng chia cho nhóm", style = MaterialTheme.typography.titleSmall)
             }
         }
 
@@ -1557,16 +1609,28 @@ fun PlanIncomeSheet(all: List<TransactionEntity>, range: TimeRange, onClose: () 
     }
 }
 
-/** Một người trong nhóm: ảnh chữ cái, tên, trạng thái trả và số tiền — gọn đẹp kể cả với tên dài. */
+/**
+ * Một người trong nhóm: ảnh chữ cái, tên, trạng thái trả và số tiền — gọn đẹp kể cả với tên dài.
+ * @param paid true = đã trả bạn, false = còn nợ bạn, null = chỉ đưa cho người khác (app không theo dõi).
+ */
 @Composable
-private fun PersonLine(name: String, avatar: String, amount: Long, paid: Boolean, status: String? = null, onClick: () -> Unit) {
+private fun PersonLine(
+    name: String,
+    avatar: String,
+    amount: Long,
+    paid: Boolean?,
+    zeroTag: String? = null,
+    status: String? = null,
+    onClick: () -> Unit,
+) {
     val palette = LocalPalette.current
+    val settled = paid == true
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(
-                if (paid) Color.Transparent
+                if (settled) Color.Transparent
                 else palette.cardSurface.copy(alpha = if (palette.isDark) 0.55f else 0.78f),
             )
             .clickable(onClick = onClick)
@@ -1579,27 +1643,35 @@ private fun PersonLine(name: String, avatar: String, amount: Long, paid: Boolean
             Text(
                 name,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (paid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                fontWeight = if (paid) FontWeight.Normal else FontWeight.SemiBold,
+                color = if (settled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                fontWeight = if (settled) FontWeight.Normal else FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                status ?: if (paid) "Đã trả" else "Chưa trả · chạm để ghi nhận",
+                status ?: if (settled) "Đã trả" else "Chưa trả · chạm để ghi nhận",
                 style = MaterialTheme.typography.labelSmall,
-                color = if (paid) palette.income else palette.warning,
+                color = when (paid) {
+                    true -> palette.income
+                    false -> palette.warning
+                    null -> MaterialTheme.colorScheme.primary
+                },
                 fontWeight = FontWeight.Medium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        AmountText(
-            amount = amount,
-            style = MaterialTheme.typography.titleSmall,
-            color = if (paid) palette.income else MaterialTheme.colorScheme.onSurface,
-            fontWeight = FontWeight.Bold,
-            respectPrivacy = false,
-        )
+        if (zeroTag != null) {
+            StatusPill(zeroTag, palette.income, background = palette.incomeContainer)
+        } else {
+            AmountText(
+                amount = amount,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (settled) palette.income else MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold,
+                respectPrivacy = false,
+            )
+        }
     }
 }
 
@@ -2531,30 +2603,51 @@ private fun PayerDialog(
 /** App nhắn tin có nút riêng khi máy đã cài; app khác vẫn gửi được qua bảng chia sẻ của máy. */
 private val CHAT_APPS = listOf("Zalo" to "com.zing.zalo", "Messenger" to "com.facebook.orca")
 
-/** Xem và sửa tin nhắn trước khi gửi; app không tự gửi đi đâu. */
+/** Xem và sửa tin nhắn trong khung bong bóng chat trước khi gửi; app không tự gửi đi đâu. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MessageSheet(
     title: String,
     /** Soạn mẫu tin nhắn với tài khoản nhận tiền. */
     template: (String) -> String,
+    /** Các kiểu nội dung (vd: Đầy đủ / Gọn / Chưa trả); rỗng thì chỉ dùng [template]. */
+    modes: List<Pair<String, (String) -> String>> = emptyList(),
     onClose: () -> Unit,
 ) {
     val c = rememberContainer()
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val palette = LocalPalette.current
     val own by observe { it.observeOwnAccounts() }
+    var modeIndex by remember { mutableIntStateOf(0) }
+    val activeTemplate = modes.getOrNull(modeIndex)?.second ?: template
     var account by remember { mutableStateOf(c.settings.receiveAccount) }
-    var text by remember { mutableStateOf(template(account)) }
-    val defaultText = remember(account) { template(account) }
-    // Chỉ thay dòng tài khoản để không mất chữ người dùng đã sửa.
+    var editingAccount by remember { mutableStateOf(account.isBlank()) }
+    var text by remember { mutableStateOf(activeTemplate(account)) }
+    val defaultText = remember(modeIndex, account) { activeTemplate(account) }
+    var copied by remember { mutableStateOf(false) }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1_800)
+            copied = false
+        }
+    }
+
+    // Chỉ thay dòng tài khoản (giữ đúng khoảng trống 1 dòng phía trên) để không mất chữ người dùng đã sửa.
     val setAccount = { next: String ->
-        val rest = if (account.isBlank()) text else text.replace(SplitMessage.accountLine(account), "").trimEnd()
-        text = if (next.isBlank()) rest else "$rest\n${SplitMessage.accountLine(next)}"
+        val rest = if (account.isBlank()) text.trimEnd() else text.replace(SplitMessage.accountLine(account), "").trimEnd()
+        text = if (next.isBlank()) rest else "$rest\n\n${SplitMessage.accountLine(next)}"
         account = next
     }
     val known = remember(own) {
         own.mapNotNull { a -> TransferMatcher.accountDigits(a.value)?.let { listOfNotNull(a.bank?.label, it).joinToString(" ") } }.distinct()
+    }
+    val copyNow = {
+        c.settings.receiveAccount = account
+        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Chia tiền", text))
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        copied = true
     }
 
     ModalBottomSheet(
@@ -2572,75 +2665,167 @@ internal fun MessageSheet(
                 IconSquircle(AppIcons.Send, MaterialTheme.colorScheme.primary, size = 42.dp, iconSize = 20.dp)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(title, style = MaterialTheme.typography.headlineSmall)
-                    Hint("Xem trước, sửa nếu cần rồi chọn app để gửi")
+                    Hint("Xem trước, chạm để sửa rồi gửi ngay")
+                }
+            }
+
+            if (modes.size > 1) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 12.dp).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    modes.forEachIndexed { idx, (label, gen) ->
+                        StyledFilterChip(
+                            selected = idx == modeIndex,
+                            label = label,
+                            onClick = {
+                                if (idx != modeIndex) {
+                                    modeIndex = idx
+                                    text = gen(account)
+                                }
+                            },
+                        )
+                    }
                 }
             }
 
             Column(
                 Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(
-                        value = account,
-                        onValueChange = { setAccount(it.replace("\n", " ").take(120)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Tài khoản nhận tiền của bạn") },
-                        placeholder = { Text("MB 0123456789 NGUYEN VAN A") },
-                        leadingIcon = { Icon(AppIcons.Bank, null, Modifier.size(18.dp)) },
-                        trailingIcon = {
-                            if (account.isNotEmpty()) {
-                                IconButton({ setAccount("") }) { Icon(Icons.Default.Close, "Xóa tài khoản", Modifier.size(17.dp)) }
+                // Khung xem trước kiểu bong bóng tin nhắn — chạm trực tiếp để sửa
+                Surface(
+                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = 6.dp),
+                    color = palette.cardSurface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = if (palette.isDark) 0.34f else 0.22f)),
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(AppIcons.EditPen, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(13.dp))
+                                Text(
+                                    "Xem trước · chạm để sửa",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = appTextFieldColors(),
-                    )
-                    if (known.isNotEmpty()) {
-                        Text(
-                            "Chọn nhanh tài khoản đã lưu",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            if (text != defaultText) {
+                                StatusPill(
+                                    text = "Đặt lại mẫu",
+                                    color = MaterialTheme.colorScheme.primary,
+                                    icon = AppIcons.Undo,
+                                    onClick = { text = defaultText },
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = palette.subtleDivider)
+                        BasicTextField(
+                            value = text,
+                            onValueChange = { text = it },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                                lineHeight = 21.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         )
-                        Choices(known, account.trim(), { it }) { setAccount(it) }
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                // Thanh tài khoản nhận tiền gọn 1 dòng khi đã lưu; chạm "Đổi" để mở rộng chỉnh sửa.
+                if (account.isNotBlank() && !editingAccount) {
+                    Surface(
+                        onClick = { editingAccount = true },
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, palette.cardBorder),
                     ) {
-                        Text(
-                            "Nội dung tin nhắn",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (text != defaultText) {
-                            StatusPill(
-                                text = "Đặt lại mẫu",
-                                color = MaterialTheme.colorScheme.primary,
-                                icon = AppIcons.Undo,
-                                onClick = { text = defaultText },
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(AppIcons.Bank, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
+                            Text(
+                                account.trim(),
+                                Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
+                            StatusPill("Đổi STK", MaterialTheme.colorScheme.primary)
                         }
                     }
-                    OutlinedTextField(
-                        value = text,
-                        onValueChange = { text = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 4,
-                        maxLines = 16,
+                } else {
+                    Surface(
                         shape = RoundedCornerShape(16.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = palette.cardSurface,
-                            unfocusedContainerColor = palette.cardSurface,
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = palette.cardBorder,
-                        ),
-                    )
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, palette.cardBorder),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "Tài khoản nhận tiền",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (account.isNotBlank()) {
+                                    StatusPill(
+                                        "Xong",
+                                        palette.income,
+                                        background = palette.incomeContainer,
+                                        icon = AppIcons.Check,
+                                        onClick = {
+                                            c.settings.receiveAccount = account
+                                            editingAccount = false
+                                        },
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = account,
+                                onValueChange = { setAccount(it.replace("\n", " ").take(120)) },
+                                modifier = Modifier.fillMaxWidth(),
+                                placeholder = { Text("MB 0123456789 NGUYEN VAN A") },
+                                leadingIcon = { Icon(AppIcons.Bank, null, Modifier.size(18.dp)) },
+                                trailingIcon = {
+                                    if (account.isNotEmpty()) {
+                                        IconButton({ setAccount("") }) { Icon(Icons.Default.Close, "Xóa tài khoản", Modifier.size(17.dp)) }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = palette.cardSurface,
+                                    unfocusedContainerColor = palette.cardSurface,
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                    unfocusedBorderColor = palette.cardBorder,
+                                ),
+                            )
+                            if (known.isNotEmpty()) {
+                                Choices(known, account.trim(), { it }) {
+                                    setAccount(it)
+                                    c.settings.receiveAccount = it
+                                }
+                            }
+                        }
+                    }
+                }
+
+                ReceiveQr(account) {
+                    setAccount(it)
+                    c.settings.receiveAccount = it
+                    editingAccount = false
                 }
             }
 
@@ -2659,31 +2844,95 @@ internal fun MessageSheet(
             if (chats.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     chats.forEach { (label, app) ->
-                        Button({ share(app) }, Modifier.weight(1f).height(52.dp), enabled = text.isNotBlank(), shape = RoundedCornerShape(16.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
-                            Icon(AppIcons.Send, null, Modifier.size(17.dp))
+                        val brandColor = when (app) {
+                            "com.zing.zalo" -> Color(0xFF0068FF)
+                            "com.facebook.orca" -> Color(0xFF5B5CE6)
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+                        Button(
+                            onClick = { share(app) },
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            enabled = text.isNotBlank(),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = brandColor, contentColor = Color.White),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                        ) {
+                            Icon(AppIcons.Send, null, Modifier.size(16.dp))
                             Spacer(Modifier.width(7.dp))
                             Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
                         }
                     }
                 }
-            }
-            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        c.settings.receiveAccount = account
-                        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Chia tiền", text))
-                        context.toast("Đã sao chép tin nhắn.")
-                    },
-                    enabled = text.isNotBlank(),
-                    modifier = Modifier.weight(1f).height(48.dp),
-                    shape = RoundedCornerShape(16.dp),
-                ) {
-                    Icon(AppIcons.Copy, null, Modifier.size(17.dp))
-                    Spacer(Modifier.width(7.dp))
-                    Text("Sao chép", style = MaterialTheme.typography.titleSmall)
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = copyNow,
+                        enabled = text.isNotBlank(),
+                        modifier = Modifier.weight(1f).height(44.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, if (copied) palette.income else palette.cardBorder),
+                    ) {
+                        AnimatedContent(copied, label = "copy_state") { done ->
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(
+                                    if (done) AppIcons.Check else AppIcons.Copy,
+                                    null,
+                                    tint = if (done) palette.income else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    if (done) "Đã chép" else "Sao chép",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (done) palette.income else MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = { share(null) },
+                        modifier = Modifier.weight(1f).height(44.dp),
+                        enabled = text.isNotBlank(),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Icon(AppIcons.ArrowUpRight, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("App khác…", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
-                FilledTonalButton({ share(null) }, Modifier.weight(1f).height(48.dp), enabled = text.isNotBlank(), shape = RoundedCornerShape(16.dp)) {
-                    Text(if (chats.isEmpty()) "Gửi qua app…" else "App khác…", style = MaterialTheme.typography.titleSmall)
+            } else {
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = copyNow,
+                        enabled = text.isNotBlank(),
+                        modifier = Modifier.weight(1f).height(50.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, if (copied) palette.income else palette.cardBorder),
+                    ) {
+                        AnimatedContent(copied, label = "copy_state_fallback") { done ->
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Icon(
+                                    if (done) AppIcons.Check else AppIcons.Copy,
+                                    null,
+                                    tint = if (done) palette.income else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                                Text(
+                                    if (done) "Đã chép" else "Sao chép",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (done) palette.income else MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                    Button(
+                        onClick = { share(null) },
+                        modifier = Modifier.weight(1f).height(50.dp),
+                        enabled = text.isNotBlank(),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Icon(AppIcons.Send, null, Modifier.size(17.dp))
+                        Spacer(Modifier.width(7.dp))
+                        Text("Gửi qua app…", style = MaterialTheme.typography.titleSmall)
+                    }
                 }
             }
             Spacer(Modifier.height(12.dp))

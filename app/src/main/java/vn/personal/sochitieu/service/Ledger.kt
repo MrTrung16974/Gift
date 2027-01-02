@@ -36,6 +36,7 @@ import vn.personal.sochitieu.domain.Savings
 import vn.personal.sochitieu.domain.Splits
 import vn.personal.sochitieu.domain.TransferMatcher
 import vn.personal.sochitieu.domain.TransferState
+import vn.personal.sochitieu.domain.MealCategory
 import vn.personal.sochitieu.domain.MonthPlan
 import vn.personal.sochitieu.domain.foldForKeywords
 import vn.personal.sochitieu.domain.foldVietnamese
@@ -112,6 +113,7 @@ class Ledger(
         val joined = others + added
         val all = (dao.splitTransactions() + (joined + id).mapNotNull { dao.transaction(it) }).distinctBy { it.id }
         Splits.together(id, joined, draft.people, all, draft).forEach { dao.update(it) }
+        MealCategory.joined(id, mealOf(id)).forEach { dao.update(it) }
     }
 
     /** Chia không đều: [others] là phần từng người khác, phần còn lại là của mình; [origins] xem Splits.reseated. Tiền đã gắn vẫn giữ. */
@@ -700,6 +702,7 @@ class Ledger(
             )
         }
         dao.update(updated)
+        if (updated.type == TxType.EXPENSE && updated.categoryId != current.categoryId) fileMeal(id, updated.categoryId)
     }
 
     suspend fun updateCategory(category: CategoryEntity) = change {
@@ -843,8 +846,16 @@ class Ledger(
     private suspend fun withPayee(tx: TransactionEntity) =
         if (tx.payee.isEmpty() && tx.direction == Direction.OUT) tx.copy(payee = payeeIn(textOf(tx))) else tx
 
+    private suspend fun mealOf(id: Long) = dao.transaction(id)?.let { Splits.groupOf(it, dao.splitTransactions()) }.orEmpty()
+
+    /** Chọn mục cho một khoản là chọn cho cả bữa chia chung với nó. */
+    private suspend fun fileMeal(id: Long, categoryId: Long?) = MealCategory.follow(id, mealOf(id), categoryId).forEach { dao.update(it) }
+
     suspend fun setCategory(id: Long, categoryId: Long?) = change {
-        dao.transaction(id)?.let { dao.update(withPayee(it).copy(categoryId = categoryId, categorySource = sourceOf(categoryId))) }
+        dao.transaction(id)?.let {
+            dao.update(withPayee(it).copy(categoryId = categoryId, categorySource = sourceOf(categoryId)))
+            fileMeal(id, categoryId)
+        }
         Unit
     }
 
@@ -853,10 +864,13 @@ class Ledger(
 
     /** Xếp nhiều khoản chi vào [categoryId] trong một lần; coi như người dùng tự chọn từng khoản. */
     suspend fun setCategories(ids: List<Long>, categoryId: Long): List<Before> = change {
-        ids.mapNotNull { dao.transaction(it) }.filter { it.type == TxType.EXPENSE && it.billId == null }.map { tx ->
-            dao.update(withPayee(tx).copy(categoryId = categoryId, categorySource = CategorySource.MANUAL))
-            Before(tx.id, tx.categoryId, tx.categorySource, categoryId)
-        }
+        val picked = ids.mapNotNull { dao.transaction(it) }.filter { it.type == TxType.EXPENSE && it.billId == null }
+        // Ghi lại mục cũ của cả những khoản chung bữa, để hoàn tác được hết.
+        val meals = picked.filter { it.splitGroup != null }.flatMap { mealOf(it.id) }.distinctBy { it.id }.filter { tx -> picked.none { it.id == tx.id } }
+        val followers = MealCategory.follow(0, meals, categoryId)
+        picked.forEach { dao.update(withPayee(it).copy(categoryId = categoryId, categorySource = CategorySource.MANUAL)) }
+        followers.forEach { dao.update(it) }
+        (picked + meals.filter { tx -> followers.any { it.id == tx.id } }).map { Before(it.id, it.categoryId, it.categorySource, categoryId) }
     }
 
     /** Khoản đã được đổi sang mục khác sau đó thì để nguyên. */
@@ -886,6 +900,7 @@ class Ledger(
         val parts = Parts.format(Parts.parse(tx.parts).map { if (it.categoryId == null) it.copy(categoryId = categoryId) else it })
         val main = tx.categoryId == null || parts == tx.parts
         dao.update(withPayee(tx).copy(parts = parts, categoryId = if (main) categoryId else tx.categoryId, categorySource = if (main) CategorySource.MANUAL else tx.categorySource))
+        if (main) fileMeal(id, categoryId)
     }
 
     /** Tiền gửi [id] để dành vào nhóm [groupId]; nhóm chưa có danh mục thì dùng danh mục cùng tên, không có nữa thì tạo. */
@@ -908,6 +923,7 @@ class Ledger(
         val tx = dao.transaction(id) ?: return@change
         if (tx.type != TxType.EXPENSE || dao.categories().none { it.id == categoryId }) return@change
         dao.update(withPayee(tx).copy(categoryId = categoryId, categorySource = CategorySource.MANUAL, needsReview = false))
+        fileMeal(id, categoryId)
     }
 
     /** Thôi đoán theo những lần đã chọn cho người nhận hoặc nội dung này; danh mục của các khoản cũ giữ nguyên. */

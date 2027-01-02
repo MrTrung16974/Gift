@@ -68,5 +68,6 @@ dependencies {
     implementation(libs.coroutines)
     implementation(libs.serialization)
     implementation(libs.mlkit.text) // Bản kèm sẵn mô hình, nhận dạng ngay trên máy.
+    implementation(libs.zxing) // Đọc và vẽ mã QR nhận tiền, ngay trên máy.
     testImplementation(libs.junit)
 }
